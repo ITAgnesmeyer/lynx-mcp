@@ -110,12 +110,17 @@ Headless-Schiene `project.read` → natives `.lynx` → `LYNX.exe --export`
 | `lynx_history` | `history.undo/redo` | `expectedDeviceStateHash?` als Guard |
 | `lynx_export` | `project.read` + `LYNX.exe --export` | kein Op; wav/flac/ogg/mp3/aif/m4a; Env `LYNX_EXE`; stummer Render = Fehler mit Grund; Timeout ⇒ `uncertain`; `start_ticks`/`end_ticks` schneiden den Bereich im Snapshot (Selection headless); `out_dir`/`filename` als Parameter statt festgeschriebener Pfade |
 
-Live-verifizierte Protokoll-Details (Probing Nov 2026, Build 0.1.31.1):
+Live-verifizierte Protokoll-Details (Probing Nov 2026, Build 0.1.31.1; Ritt
+Dez 2026, Build 0.1.33):
 Read-Ops **lehnen** `expected*`-Felder ab (›Unknown field‹); Write-Ops prüfen das
 Fence **vor** den Argumenten; `channel.create` rejects unbekannte Felder hart,
 `mixer.set`/`channel.set` ignorieren unbekannte Controls still; Effekte/Mixer
 zahlen 0-basiert (Master = 0); native Instrumente sind für
-`plugin.parameters_set` gesperrt (›This instrument is native‹).
+`plugin.parameters_set` gesperrt (›This instrument is native‹);
+`pattern.replace_notes` verlangt `slide`/`porta` als Bool und `colour`/`group`
+vorzeichenlos (›must be true or false‹ / ›outside its allowed range‹);
+No-op-undos bewegen die Revision nicht; Transport play/stop erzeugt keinen
+History-Schritt.
 
 Reserviert für v2: `ui.*`/`session.*` (nur im `--demo`-Run sichtbar; über `describe`
 automatisch als Capability erkannt), `device_state_hash`-Guards in `lynx_patch`.
@@ -148,9 +153,9 @@ Plugin-States (Allowlist).*
 | M1 | `client.py` + CLI-Rauchtest gegen laufende Instanz | `status`/`describe` liefern korrekte JSON über Discovery+Handshake; Token-Handling wie Vorlage; Negativtest: manipuliertes Discovery-File wird abgelehnt | ✅ live verifiziert (`probe`), Protokolltests |
 | M2 | `fence.py` + Read-Pipeline (`summary`, Paging, `snapshot` auf Disk) | Vollständiger Read eines mittelgroßen Projekts (Demo.lynx) ohne Kontext-Überschwemmung; `documentHash`-Verifikation | ✅ Paging/Hash-Verify live, Tests grün |
 | M3 | MCP-Server, read-only Tools (`describe/status/changes/read/catalog/device_state` + `session.inspect`, `plugin.inspect`) | In OpenCode/Claude-Desktop einbindbar; Agent kann „Wie ist das Projekt gebaut?" beantworten | ✅ live Roundtrip aller Read-Tools |
-| M4 | Schreib-Tools: `transport`, `pattern.*`, `notes_replace`, `tempo/mixer/channel/instrument/effect/plugin/playlist`, `history` | Agent legt Pattern an, ersetzt Notes, spielt; jeder Schritt = 1 Undo; Undo-Ritt funktioniert | ⚠️ Mock-getestet; live bisher nur Reads + No-op (`tempo.set` gleicher Wert) |
-| M5 | `lynx_patch` (JSON Patch) + Edge-Cases | Tempo+Umbenennung in **einem** Undo-Schritt; dangling refs/`changed`/`busy`/`uncertain` sauber gemappt; Write-once-Verhalten nachgewiesen | ⚠️ Snapshot-Fence implementiert + Mock-Test; live-Write noch offen |
-| M6 | Härtung & Doku | Tool-Beschreibungen mit Protocol-Regeln; Logs anonymisiert; Config-Doku; Optional: Upstream-PR als `examples/mcp_server.py` | ◐ Beschreibungen/Doku fertig; Live-Write-Ritt steht aus |
+| M4 | Schreib-Tools: `transport`, `pattern.*`, `notes_replace`, `tempo/mixer/channel/instrument/effect/plugin/playlist`, `history` | Agent legt Pattern an, ersetzt Notes, spielt; jeder Schritt = 1 Undo; Undo-Ritt funktioniert | ✅ live verifiziert (Dez 2026, Ritt via `tests/live_ride.py`) |
+| M5 | `lynx_patch` (JSON Patch) + Edge-Cases | Tempo+Umbenennung in **einem** Undo-Schritt; dangling refs/`changed`/`busy`/`uncertain` sauber gemappt; Write-once-Verhalten nachgewiesen | ✅ live: Patch = genau 1 Revision/1 Undo; No-op-undos ohne Revisionsschritt |
+| M6 | Härtung & Doku | Tool-Beschreibungen mit Protocol-Regeln; Logs anonymisiert; Config-Doku; Optional: Upstream-PR als `examples/mcp_server.py` | ✅ Beschreibung/Doku/Härtung (inkl. private-DACL-Prüfung) fertig; nur optionale Upstream-PR steht aus |
 
 Geschätzter Aufwand: M0–M2 ≈ 0,5 Tage, M3 ≈ 0,5 Tage, M4–M5 ≈ 1–1,5 Tage (Testarbeit mit
 laufendem LYNX), M6 ≈ 0,5 Tage.
@@ -177,7 +182,8 @@ zu wählen, z. B. `D:\projects\lynx-mcp\`):
                            beschnittene .lynx, Render-Reports; Standardort, Env
                            `LYNX_MCP_OUT_DIR` oder %LOCALAPPDATA% bei uvx-Läufen;
                            Zielort je Aufruf: out_dir-Parameter)
-  tests/                  (Mock-Listener: Handshake + canned Ops gegen client.py)
+  tests/                  (Mock-Listener: Handshake + canned Ops gegen client.py;
+                           live_ride.py = manueller Live-Write-Ritt, kein pytest)
   skills/lynx-remote-control/SKILL.md
                           (optionales Workflow-Skill für Skill-fähige Clients;
                            Regeln leben zusätzlich in den Tool-Beschreibungen)
