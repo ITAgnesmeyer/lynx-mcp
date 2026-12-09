@@ -1,45 +1,49 @@
 # lynx-mcp
 
-MCP-Server (Model Context Protocol, **stdio**), der die lokale `lynx-control/1`-API
-einer laufenden [LYNX-SHARE](https://github.com/Ka1-S/LYNX-SHARE)-Instanz für
-Sprachmodelle/Agenten als Tools bereitstellt — sicher, kontextsparsam und
-undo-freundlich.
+MCP server (Model Context Protocol, **stdio**) that exposes the local
+`lynx-control/1` API of a running [LYNX-SHARE](https://github.com/Ka1-S/LYNX-SHARE)
+instance as tools for language models/agents — secure, context-frugal, and
+undo-friendly.
 
-Der Server bindet **kein eigenes Netzwerk-Listener**: Er spawned keinen Port und
-verbindet sich nur als TCP-Client nach `127.0.0.1` zu dem von LYNX geöffneten
-Loopback-Port. Das Zugangs-Token bleibt im Serverprozess und taucht in keiner
-Tool-Ausgabe, keinem Log und keinem Schema auf. Details in [PLAN.md](PLAN.md).
+> Deutsch: [README_de.md](README_de.md)
 
-## Voraussetzungen
+The server **does not bind its own network listener**: it opens no port and
+connects only as a TCP client to `127.0.0.1` on the loopback port opened by
+LYNX. The access token stays inside the server process and never appears in
+any tool output, log, or schema. The discovery file is accepted only as a
+private, non-symlink regular file (owner-only DACL, like the reference
+client). Details in [PLAN.md](PLAN.md).
 
-- Python ≥ 3.10 bzw. [`uv`](https://docs.astral.sh/uv/)
-- Laufende LYNX-Instanz mit aktivierter Remote Control
-  (*Settings → General → Remote control*, Default: **aus**; alternativ
-  `LYNX_CONTROL_ENABLED=1` für einen Run)
-- Discovery-Datei `%APPDATA%\LYNX\control\connection.json`
-  (überschreibbar via `--discovery` / Env `LYNX_CONTROL_DISCOVERY`)
+## Prerequisites
 
-## Start über uv/uvx (beabsichtigt)
+- Python ≥ 3.10 or [`uv`](https://docs.astral.sh/uv/)
+- A running LYNX instance with Remote Control enabled
+  (*Settings → General → Remote control*, default: **off**; alternatively
+  `LYNX_CONTROL_ENABLED=1` for a single run)
+- Discovery file at `%APPDATA%\LYNX\control\connection.json`
+  (overridable via `--discovery` / env `LYNX_CONTROL_DISCOVERY`)
 
-Der Paketname (`lynx-mcp`) entspricht dem Console-Script, damit die üblichen
-uv-Startwege funktionieren:
+## Running via uv/uvx (intended path)
+
+The package name (`lynx-mcp`) matches the console script, so the usual uv
+launch paths work:
 
 ```console
-uvx --from D:\github\LYNX-MCP lynx-mcp        # lokal aus diesem Repo
-uv tool install D:\github\LYNX-MCP && lynx-mcp   # dauerhaft installiert
-uv run lynx-mcp --help                      # innerhalb des Repos
+uvx --from D:\github\LYNX-MCP lynx-mcp        # locally from this repo
+uv tool install D:\github\LYNX-MCP && lynx-mcp   # permanently installed
+uv run lynx-mcp --help                      # inside the repo
 ```
 
-Nach einem Publish auf PyPI genügt `uvx lynx-mcp`.
+Once published to PyPI, `uvx lynx-mcp` is enough.
 
-### MCP-Client-Konfiguration (Beispiel)
+### MCP client configuration (example)
 
 ```json
 {
   "mcpServers": {
     "lynx": {
       "command": "uvx",
-      "args": ["--from", "<PFAD ZU DIESEM REPO>", "lynx-mcp"],
+      "args": ["--from", "<PATH TO THIS REPO>", "lynx-mcp"],
       "env": {
         "LYNX_CONTROL_DISCOVERY": "%APPDATA%\\LYNX\\control\\connection.json",
         "LYNX_MCP_OUT_DIR": "%LOCALAPPDATA%\\lynx-mcp\\out"
@@ -49,137 +53,137 @@ Nach einem Publish auf PyPI genügt `uvx lynx-mcp`.
 }
 ```
 
-(`--from` entfällt, sobald das Paket über PyPI installierbar ist; alle
-Env-Variablen sind optional — Defaults siehe Abschnitt Test-Host.)
+(`--from` is no longer needed once the package is installable from PyPI; all
+environment variables are optional — see the Test Host section for defaults.)
 
-### Skill für Agenten (optional)
+### Skill for agents (optional)
 
-Unter [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
-liegt ein kurzes Workflow-Skill (OpenCode/Claude-Code-Format) für Clients,
-die Skills unterstützen: Lese-Schreib-Zyklus, Notes-Replace ohne
-Expression-Verlust, Snapshot→Patch→Undo-Choreographie. MCP-Clients ohne
-Skill-Support brauchen es nicht — die Regeln stecken auch in den
-Tool-Beschreibungen.
+[`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
+contains a short workflow skill (OpenCode/Claude Code format) for clients that
+support skills: read/write cycle, notes replacement without losing
+expressions, snapshot→patch→undo choreography. MCP clients without skill
+support don't need it — the rules are also in the tool descriptions.
 
-## Entwicklung / klassische Installation
+## Development / classic installation
 
 ```console
 pip install -e .
 python -m lynx_mcp --help
-python -m lynx_mcp probe     # Verbindungstest gegen eine laufende Instanz
-python -m lynx_mcp serve     # MCP-Server über stdio (Default)
+python -m lynx_mcp probe     # connection test against a running instance
+python -m lynx_mcp serve     # MCP server over stdio (default)
 ```
 
-## Test-Host (LYNX starten/beenden)
+## Test host (start/stop LYNX)
 
-Zum Entwickeln und für Smoke-Tests kannst du LYNX mit aktivierter Remote Control
-über die Environment-Variable `LYNX_CONTROL_ENABLED=1` starten:
+For development and smoke tests, you can start LYNX with Remote Control
+enabled via the environment variable `LYNX_CONTROL_ENABLED=1`:
 
 ```console
-uv run python -m lynx_mcp.testhost start        # detachter Run, Remote Control an,
-                                                # wartet auf die Discovery-Datei
-uv run python -m lynx_mcp.testhost status        # Instanz-, exe- und Discovery-Lage
-uv run python -m lynx_mcp.testhost stop          # nur die von testhost gestartete Instanz
+uv run python -m lynx_mcp.testhost start     # detached run, remote control on,
+                                             # waits for the discovery file
+uv run python -m lynx_mcp.testhost status    # instance, exe, and discovery state
+uv run python -m lynx_mcp.testhost stop      # only the instance started by testhost
 ```
 
-- **Keine festen Pfade:** `LYNX.exe` wird über Env `LYNX_EXE` (oder `--exe`)
-  gesetzt; ohne Angabe sucht testhost nur die üblichen Installationsorte
-  (`%LOCALAPPDATA%\Programs\LYNX`, `%ProgramFiles%\LYNX`). Bei **portabler**
-  Installation (kein Standardort) genügt `setx LYNX_EXE "D:\pfad\zu\LYNX.exe"`.
-  Eine Projektdatei lässt sich optional mit `--projekt` übergeben.
-- Snapshots (`lynx_snapshot`) und Export-Arbeitsdateien landen im Quellen-Checkout
-  unter `out/`, sonst unter `%LOCALAPPDATA%\lynx-mcp\out` — mit Env
-  `LYNX_MCP_OUT_DIR` frei wählbar; als Werkzeug des Agenten wichtiger: beide
-  Tools nehmen ein explizites `out_dir` (absolut), damit Pfad-Richtlinien am
-  Parameter greifen und nicht an einer versteckten Voreinstellung.
-- `stop` beendet ausschließlich Instanzen, die testhost selbst gestartet hat
-  (PID-State-Datei + Bildnamen-Prüfung gegen PID-Wiederverwendung).
-- Verwaiste Discovery-Dateien (LYNX ohne Bereinigung beendet) erkennen
-  `start`/`status`/`probe` an der toten Listener-PID.
+- **No hardcoded paths:** `LYNX.exe` is set via env `LYNX_EXE` (or `--exe`);
+  without one, testhost only searches the usual install locations
+  (`%LOCALAPPDATA%\Programs\LYNX`, `%ProgramFiles%\LYNX`). For a **portable**
+  installation (non-standard location), `setx LYNX_EXE "D:\path\to\LYNX.exe"`
+  suffices. A project file can optionally be passed with `--projekt`.
+- Snapshots (`lynx_snapshot`) and export working files land in `out/` inside a
+  source checkout, otherwise in `%LOCALAPPDATA%\lynx-mcp\out` — freely
+  selectable via env `LYNX_MCP_OUT_DIR`; more important as the agent's tool:
+  both tools take an explicit `out_dir` (absolute) so path policies apply to
+  the parameter rather than a hidden default.
+- `stop` terminates only instances that testhost started itself
+  (PID state file + image-name check against PID reuse).
+- Stale discovery files (LYNX exited without cleanup) are detected by
+  `start`/`status`/`probe` via the dead listener PID.
 
 ## CLI
 
 ```
-lynx-mcp [--discovery PFAD] {serve, probe}
+lynx-mcp [--discovery PATH] {serve, probe}
 
-  serve   MCP-Server über stdio starten (Default)
-  probe   Discovery + Verbindung einmalig testen (kein MCP-Server)
+  serve   Start the MCP server over stdio (default)
+  probe   Test discovery + connection once (no MCP server)
 ```
 
-Der Test-Host hat eine eigene CLI: `python -m lynx_mcp.testhost {start,stop,status}`.
+The test host has its own CLI: `python -m lynx_mcp.testhost {start,stop,status}`.
 
-## Tools (vollständige Remote-Control-Fläche)
+## Tools (full remote-control surface)
 
-Alle 29 Ops des Builds `0.1.31.1` sind in 25 MCP-Tools abgebildet (live
-verifiziert); `lynx_export` ergänzt als 26. Tool den Headless-Export von
-LYNX.exe (kein Op, aber aus der API sauber ableitbar, s. unten):
+All 29 ops of build `0.1.31.1` are covered by 25 MCP tools (live verified,
+most recently on build `0.1.33`); `lynx_export` adds headless export via
+LYNX.exe as a 26th tool (not an op, but cleanly derivable from the API, see
+below):
 
-| Bereich | Tools |
+| Area | Tools |
 | --- | --- |
-| Observieren | `lynx_describe` · `lynx_status` · `lynx_session` · `lynx_changes` · `lynx_device_state` |
-| Lesen | `lynx_read` (scope `summary`/`pattern_notes`/`playlist`/`session`) · `lynx_snapshot` (JSON auf Disk, `out_dir`-Parameter) · `lynx_catalog` (instruments/effects) · `lynx_plugin_inspect` |
-| Dokument | `lynx_patch` (JSON Patch, 1–128 Ops = 1 Undo) |
-| Typisierte Writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` |
-| Transport/Historie | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
-| Export | `lynx_export` (Audio-Render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` als Bereich, `out_dir`/`filename` als Ziel) |
+| Observing | `lynx_describe` · `lynx_status` · `lynx_session` · `lynx_changes` · `lynx_device_state` |
+| Reading | `lynx_read` (scope `summary`/`pattern_notes`/`playlist`/`session`) · `lynx_snapshot` (JSON on disk, `out_dir` parameter) · `lynx_catalog` (instruments/effects) · `lynx_plugin_inspect` |
+| Document | `lynx_patch` (JSON Patch, 1–128 ops = 1 undo) |
+| Typed writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` |
+| Transport/history | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
+| Export | `lynx_export` (audio render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` as range, `out_dir`/`filename` as target) |
 
-Das Fence-Tripel (`expectedProjectId`/`expectedEpoch`/`expectedRevision`) setzt der
-Server **selbst** aus dem zuletzt beobachteten Read — Write-Tools brauchen es nie
-als Argument, und kein Write geht ohne vorherigen Read raus (Guard-Fehler
-`stale_fence`).
+The server sets the fence triple (`expectedProjectId`/`expectedEpoch`/
+`expectedRevision`) **itself** from the most recently observed read — write
+tools never need it as an argument, and no write goes out without a prior read
+(guard error `stale_fence`).
 
-### Audio-Export (`lynx_export`)
+### Audio export (`lynx_export`)
 
-Die Remote-Control-API selbst hat keinen Export-Ops — aber LYNX.exe bringt
-einen fensterlosen Export-Modus mit (`LYNX.exe --export <in> <out>`).
-`lynx_export` verkettet beides sicher:
+The remote-control API itself has no export ops — but LYNX.exe ships a
+windowless export mode (`LYNX.exe --export <in> <out>`). `lynx_export` chains
+the two safely:
 
-1. **Vollread** der laufenden Session (`project.read`, verlangt gestopptes
-   Playback) → natives Projekt-JSON (`.lynx`) im Arbeitsordner,
-2. **neuer LYNX-Prozess** rendert daraus WAV (24 bit), FLAC, OGG, MP3
-   (320 kbit/s), AIFF oder M4A/AAC — die laufende Instanz wird dabei nicht
-   angefasst (der Export-Zweig verlässt LYNX' `initialise`, bevor der
-   Remote-Control-Listener startet),
-3. **Report-Parsing**: `result`/`peak`/`song_seconds` aus der von LYNX
-   geschriebenen `.txt` landen strukturiert in der Antwort.
+1. **Full read** of the running session (`project.read`, requires stopped
+   playback) → native project JSON (`.lynx`) in the working folder,
+2. **a new LYNX process** renders WAV (24-bit), FLAC, OGG, MP3 (320 kbit/s),
+   AIFF, or M4A/AAC from it — the running instance is untouched (the export
+   branch leaves LYNX's `initialise` before the remote-control listener starts),
+3. **Report parsing**: `result`/`peak`/`song_seconds` from the `.txt` written
+   by LYNX end up structured in the response.
 
-Voraussetzung ist der Pfad zu `LYNX.exe` (Env `LYNX_EXE`, sonst
-Installationssuche — wie beim Test-Host). Ein stiller Render gilt als Fehler
-(`silent: true` mit Grund) — die Datei existiert dann trotzdem. Ein Timeout
-bricht den Exportprozess ab und meldet `uncertain` (Datei teilgeschrieben),
-also nicht blind wiederholen.
+The path to `LYNX.exe` is required (env `LYNX_EXE`, otherwise install-location
+search — same as the test host). A silent render counts as an error
+(`silent: true` with a reason) — the file still exists in that case. A timeout
+kills the export process and reports `uncertain` (file partially written), so
+do not blindly retry.
 
-**Zielort als Parameter:** `lynx_export` und `lynx_snapshot` nehmen ein
-explizites `out_dir` (absolut, `~` erlaubt) und `lynx_export` zusätzlich
-einen `filename` (reiner Name ohne Pfad/Endung) — ohne Angabe gilt der
-Standardordner (Env `LYNX_MCP_OUT_DIR` > `out/` im Repo >
-`%LOCALAPPDATA%\lynx-mcp\out`). Festgeschriebene Pfade sind bewusst keine
-Einbahnstraße: Agenten-Richtlinien, die Schreibpfade erlauben oder
-verbieten, greifen am Parameter — nicht an einer versteckten Voreinstellung.
-Arbeitsdateien (Snapshot-`.lynx`, Render-Report) bleiben dabei immer im
-Arbeitsordner, im Zielordner steht nur der fertigen Ton.
+**Target as parameter:** `lynx_export` and `lynx_snapshot` take an explicit
+`out_dir` (absolute, `~` allowed), and `lynx_export` additionally takes a
+`filename` (bare name without path/extension) — without one, the default
+folder applies (env `LYNX_MCP_OUT_DIR` > `out/` in the repo >
+`%LOCALAPPDATA%\lynx-mcp\out`). Hardcoded targets are deliberately not a
+one-way street: agent policies that allow or forbid write paths apply to the
+parameter — not to a hidden default. Working files (snapshot `.lynx`, render
+report) always stay in the working folder; only the finished audio ends up in
+the target folder.
 
-**Bereichs-Export:** LYNX' Selection (Loop-Region) ist im headless Export
-nicht erreichbar — `lynx_export` schneidet den Wunschbereich deshalb im
-Snapshot zu: `start_ticks`/`end_ticks` (PPQ 960, 1 Takt 4/4 = 3840) kürzen
-Playlist-Clips, Arrangements und Automations-Punkte des geschriebenen
-`.lynx`, die laufende Instanz und ihre Selection bleiben unberührt
-(`end_ticks` offen = bis Song-Ende; leerer Bereich → `empty_range` ohne
-Exportprozess).
+**Range export:** LYNX' selection (loop region) is unreachable in headless
+export — so `lynx_export` trims the requested range in the snapshot:
+`start_ticks`/`end_ticks` (PPQ 960, 1 bar of 4/4 = 3840) shorten playlist
+clips, arrangements, and automation points of the written `.lynx`; the running
+instance and its selection are untouched (`end_ticks` open = to song end;
+empty range → `empty_range` without an export process).
 
-**Herkommen von Audio geht umgekehrt nicht über die API**: Neue Sample-/
-Asset-Pfade sind in `project.edit` allowlist-seitig gesperrt („cannot
-introduce new sample/zone paths") — Imports bleiben der UI vorbehalten;
-danach platziert der Agent Audio-Clips frei über `lynx_playlist_edit`.
+**Getting audio in does not work via the API**: new sample/asset paths are
+blocked allowlist-side in `project.edit` ("cannot introduce new sample/zone
+paths") — imports remain reserved for the UI; afterwards the agent places
+audio clips freely via `lynx_playlist_edit`.
 
 ## Status
 
-Frühes Projekt nach den Meilensteinen in [PLAN.md](PLAN.md) (M0–M6): M0–M3 sind
-fertig und live verifiziert, M4/M5 stehen als Tools bereit (Mock-getestet;
-live bisher nur Reads + No-op). Offene Punkte siehe PLAN.md §5.
+Early-stage project following the milestones in [PLAN.md](PLAN.md) (M0–M6):
+all milestones are done — M0–M5 live-verified against a running instance
+(the write ride is repeatable via `tests/live_ride.py`), M6 covers
+hardening/docs and is complete apart from the optional upstream PR. Open
+items: see PLAN.md §5.
 
-## Lizenz
+## License
 
-MIT ([LICENSE](LICENSE)). Die Lizenzen der eingebundenen Drittkomponenten —
-inklusive Hinweis auf LYNX SHARE (AGPL-3.0, nicht enthalten, nur API-Fernnutzung) —
-stehen in [THIRD_PARTY.md](THIRD_PARTY.md).
+MIT ([LICENSE](LICENSE)). The licenses of included third-party components —
+including the note on LYNX SHARE (AGPL-3.0, not included, remote API use
+only) — are in [THIRD_PARTY.md](THIRD_PARTY.md).
