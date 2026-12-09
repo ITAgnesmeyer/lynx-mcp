@@ -2,17 +2,21 @@
 
 Negativtests aus PLAN.md §5/M1: verwaiste/manipulierte Discovery-Dateien und
 ein Server mit falschem Proof werden abgelehnt, ohne dass unser Q rausgeht.
+§4-Berechtigungen: unsichere Discovery-Dateien (Reparse-Point, Fremd-DACL,
+Welt-Read) werden vor dem Parsen abgelehnt.
 """
 
 import hashlib
 import json
+import os
 import secrets
+import subprocess
 
 import pytest
 
 from lynx_mcp import client
 
-from .mock_lynx import MockLynx, make_read_pages
+from .mock_lynx import MockLynx, make_read_pages, private_file
 
 
 @pytest.fixture
@@ -113,3 +117,49 @@ def test_close_after_result_one_op_per_connection(mock):
     c.request("status")
     assert len(mock.requests) == 2
     assert len(mock.client_proofs_ok) == 2  # zwei Handshakes = zwei Verbindungen
+
+
+# --- §4 Discovery-Berechtigungen (private_bytes) ---------------------------------
+
+GOOD = json.dumps({"protocol": "lynx-control/1", "host": "127.0.0.1",
+                   "port": 1, "pid": 1, "token": "0" * 64})
+
+
+def test_discovery_accepts_private_file(tmp_path):
+    p = tmp_path / "connection.json"
+    p.write_text(GOOD)
+    assert client.load_discovery(private_file(p))["port"] == 1
+
+
+def test_discovery_rejects_symlink(tmp_path):
+    real = tmp_path / "real.json"
+    real.write_text(GOOD)
+    private_file(real)
+    link = tmp_path / "connection.json"
+    try:
+        link.symlink_to(real)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks hier nicht erstellbar")
+    with pytest.raises(client.DiscoveryError, match="Reparse|privat|nicht lesbar"):
+        client.load_discovery(link)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-DACL")
+def test_discovery_rejects_loose_dacl(tmp_path):
+    p = tmp_path / "connection.json"
+    p.write_text(GOOD)
+    private_file(p)
+    subprocess.run(["icacls", str(p), "/grant:r", "*S-1-1-0:R"],  # Everyone
+                   capture_output=True, check=True)
+    with pytest.raises(client.DiscoveryError, match="andere User"):
+        client.load_discovery(p)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX-Bitrechte")
+def test_discovery_rejects_world_readable(tmp_path):
+    p = tmp_path / "connection.json"
+    p.write_text(GOOD)
+    private_file(p)
+    os.chmod(p, 0o644)
+    with pytest.raises(client.DiscoveryError, match="privat"):
+        client.load_discovery(p)

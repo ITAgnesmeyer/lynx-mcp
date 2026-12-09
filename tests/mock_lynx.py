@@ -14,12 +14,29 @@ import json
 import os
 import secrets
 import socket
+import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 PROTOCOL = "lynx-control/1"
+
+
+def private_file(path: Path) -> Path:
+    """Gibt einer Datei die Privilegierung, die client.py von der
+    Discovery-Datei verlangt: wie LYNX nur Owner + SYSTEM (Windows-DACL)
+    bzw. Mode 0600 (POSIX)."""
+    if os.name == "nt":
+        out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
+                             capture_output=True, check=True, text=True).stdout
+        sid = out.split(",")[1].strip().strip('"')
+        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r",
+                        f"*{sid}:F", "*S-1-5-18:F"],
+                       capture_output=True, check=True)
+    else:
+        os.chmod(path, 0o600)
+    return path
 
 
 class MockLynx(threading.Thread):
@@ -51,7 +68,7 @@ class MockLynx(threading.Thread):
             "pid": pid if pid is not None else os.getpid(),
             "appVersion": "0.0.0-mock", "token": self.token,
         }), encoding="utf-8")
-        return path
+        return private_file(path)
 
     # --- Server-Schleife ------------------------------------------------------
 

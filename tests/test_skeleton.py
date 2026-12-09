@@ -6,6 +6,8 @@ Mock-Listener für Handshake/Ops folgen in M1 (§6: tests/).
 import lynx_mcp
 from lynx_mcp import client, fence
 
+from .mock_lynx import private_file
+
 
 def test_version_present():
     assert isinstance(lynx_mcp.__version__, str) and lynx_mcp.__version__
@@ -27,6 +29,7 @@ def test_load_discovery_rejects_missing(tmp_path):
 def test_load_discovery_rejects_foreign_protocol(tmp_path):
     p = tmp_path / "conn.json"
     p.write_text('{"protocol": "lynx-control/0", "port": 1, "pid": 2, "token": "x"}')
+    private_file(p)  # sicherer Datei-Content, damit es an der Prüfung selbst scheitert
     try:
         client.load_discovery(p)
     except client.DiscoveryError as exc:

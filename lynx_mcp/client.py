@@ -4,8 +4,9 @@ Portiert nach docs/REMOTE_CONTROL.md (Stand 2026-11). Harte Regeln:
 
 - Nur TCP nach 127.0.0.1; JSON Lines, Op-Frames <= 1 MiB / Tiefe 64,
   Handshake-Frames <= 1 KiB / Tiefe 8.
-- Discovery-Datei validieren (Protokoll, Pflichtfelder); verworfene
-  Reconnects an toter Listener-pid (Schutz gegen Port-Wiederverwendung).
+- Discovery-Datei validieren (Protokoll, Pflichtfelder, private DACL ohne
+  Reparse-Point); verworfene Reconnects an toter Listener-pid (Schutz gegen
+  Port-Wiederverwendung).
 - Handshake `hello`/`challenge`/`auth`/`ready`; Server-Proof P wird vor
   unserem Q VERIFIZIERT; Vergleich in konstanter Zeit.
 - Eine Anfrage pro Verbindung (close-after-result).
@@ -22,6 +23,7 @@ import json
 import os
 import secrets
 import socket
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -70,10 +72,162 @@ def default_discovery_path() -> Path:
     return Path(appdata) / "LYNX" / "control" / "connection.json"
 
 
-def load_discovery(path: Path) -> dict[str, Any]:
-    """Liest und prüft connection.json; wirft bei verwaister/fremder Datei.
+def _windows_discovery_bytes(path: Path) -> bytes:
+    """Windows-Zweig der privaten Discovery-Lektüre (Port aus
+    examples/remote_control.py, LYNX-SHARE): die Datei wird mit
+    FILE_FLAG_OPEN_REPARSE_POINT geöffnet — der Handle zeigt also auf das
+    Link selbst, nicht auf sein Ziel. Am selben Handle werden geprüft:
+    reguläre Datei ohne Reparse-Point, Owner = aktueller User, DACL enthält
+    außer dem Owner nur SYSTEM (S-1-5-18). Gelesen wird über genau dieses
+    Handle (kein TOCTOU-Fenster), kap auf 16 KiB."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
 
-    TODO(M1+): Reparse-Point-/Owner-only-DACL-Prüfung wie im Referenzclient.
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    advapi = ct.WinDLL("advapi32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ct.c_void_p,
+                                   wt.DWORD, wt.DWORD, wt.HANDLE]
+    kernel.CreateFileW.restype = wt.HANDLE
+    kernel.CloseHandle.argtypes = [wt.HANDLE]
+    kernel.GetCurrentProcess.restype = wt.HANDLE
+    kernel.LocalFree.argtypes = [ct.c_void_p]
+    kernel.GetFileInformationByHandleEx.argtypes = [wt.HANDLE, ct.c_int,
+                                                    ct.c_void_p, wt.DWORD]
+    kernel.ReadFile.argtypes = [wt.HANDLE, ct.c_void_p, wt.DWORD,
+                                ct.POINTER(wt.DWORD), ct.c_void_p]
+    advapi.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ct.POINTER(wt.HANDLE)]
+    advapi.GetTokenInformation.argtypes = [wt.HANDLE, ct.c_int, ct.c_void_p,
+                                           wt.DWORD, ct.POINTER(wt.DWORD)]
+    advapi.GetSecurityInfo.argtypes = [wt.HANDLE, ct.c_int, wt.DWORD,
+                                       ct.POINTER(ct.c_void_p), ct.c_void_p,
+                                       ct.POINTER(ct.c_void_p), ct.c_void_p,
+                                       ct.POINTER(ct.c_void_p)]
+    advapi.EqualSid.argtypes = [ct.c_void_p, ct.c_void_p]
+    advapi.GetAclInformation.argtypes = [ct.c_void_p, ct.c_void_p, wt.DWORD, ct.c_int]
+    advapi.GetAce.argtypes = [ct.c_void_p, wt.DWORD, ct.POINTER(ct.c_void_p)]
+    advapi.ConvertSidToStringSidW.argtypes = [ct.c_void_p, ct.POINTER(wt.LPWSTR)]
+
+    def require(cond: object, msg: str) -> None:
+        # cond ist object, weil die WinAPI-Zugriffe int (0 = Fehler) oder
+        # c_void_p.value (int | None) liefern; nur falsy bedeutet Ablehnung.
+        if not cond:
+            raise DiscoveryError(f"Discovery-Datei nicht privat: {msg}")
+
+    handle = kernel.CreateFileW(str(path), 0x80000000 | 0x00020000, 7, None, 3,
+                               0x00200000, None)  # OPEN_EXISTING | OPEN_REPARSE_POINT
+    if handle == wt.HANDLE(-1).value:
+        if not path.is_file():
+            raise DiscoveryError(
+                f"Discovery-Datei nicht gefunden: {path} "
+                "(LYNX läuft nicht oder Remote Control ist deaktiviert)")
+        raise DiscoveryError(f"Discovery-Datei kann nicht geöffnet werden: {path}")
+    descriptor = ct.c_void_p()
+    process_token = wt.HANDLE()
+    try:
+        attrs = (wt.DWORD * 2)()
+        require(kernel.GetFileInformationByHandleEx(handle, 9, attrs, ct.sizeof(attrs)),
+                "Attribute der Datei sind nicht prüfbar")
+        require(not attrs[0] & (0x400 | 0x10),
+                "es muss eine reguläre Datei ohne Reparse-Point sein")
+        owner, dacl = ct.c_void_p(), ct.c_void_p()
+        require(advapi.GetSecurityInfo(handle, 1, 0x5, ct.byref(owner), None,
+                                       ct.byref(dacl), None,
+                                       ct.byref(descriptor)) == 0,
+                "Owner und DACL sind nicht prüfbar")
+        require(dacl.value, "es braucht eine explizite private DACL")
+        require(advapi.OpenProcessToken(kernel.GetCurrentProcess(), 8,
+                                       ct.byref(process_token)),
+                "der aktuelle User ist nicht ermittelbar")
+        needed = wt.DWORD()
+        advapi.GetTokenInformation(process_token, 1, None, 0, ct.byref(needed))
+        buf = ct.create_string_buffer(needed.value)
+        require(advapi.GetTokenInformation(process_token, 1, buf, needed,
+                                          ct.byref(needed)),
+                "die User-SID ist nicht ermittelbar")
+        current_sid = ct.cast(buf, ct.POINTER(ct.c_void_p))[0]
+        require(advapi.EqualSid(owner, current_sid),
+                "die Datei muss dem aktuellen User gehören")
+        info = (wt.DWORD * 3)()
+        require(advapi.GetAclInformation(dacl, info, ct.sizeof(info), 2),
+                "DACL-Einträge sind nicht prüfbar")
+        for index in range(info[0]):
+            ace = ct.c_void_p()
+            require(advapi.GetAce(dacl, index, ct.byref(ace)),
+                    "ein DACL-Eintrag ist nicht prüfbar")
+            header = ct.cast(ace, ct.POINTER(ct.c_ubyte))
+            if header[1] & 0x08:   # inherit-only: gewährt dieser Datei nichts
+                continue
+            require(header[0] in (0, 1), "nicht unterstützter DACL-Eintrag")
+            if header[0] == 1:     # deny-ACE -> niemand hat dadurch Zugriff
+                continue
+            ace_addr = ace.value or 0
+            if not ace_addr:
+                raise DiscoveryError(
+                    "Discovery-Datei nicht privat: ein DACL-Eintrag ist "
+                    "nicht prüfbar")
+            sid = ct.c_void_p(ace_addr + 8)
+            if advapi.EqualSid(sid, current_sid):
+                continue
+            readable = wt.LPWSTR()
+            require(advapi.ConvertSidToStringSidW(sid, ct.byref(readable)),
+                    "eine DACL-SID ist nicht prüfbar")
+            try:
+                require(readable.value == "S-1-5-18",
+                        "die Datei gewährt Zugriff für andere User oder Gruppen")
+            finally:
+                kernel.LocalFree(ct.cast(readable, ct.c_void_p))
+        data = ct.create_string_buffer(16385)
+        count = wt.DWORD()
+        require(kernel.ReadFile(handle, data, len(data), ct.byref(count), None),
+                "die Datei kann nicht gelesen werden")
+        require(count.value <= 16384, "Discovery überschreitet 16 KiB")
+        return data.raw[:count.value]
+    finally:
+        if process_token:
+            kernel.CloseHandle(process_token)
+        if descriptor:
+            kernel.LocalFree(descriptor)
+        kernel.CloseHandle(handle)
+
+
+def _posix_discovery_bytes(path: Path) -> bytes:
+    """POSIX-Zweig: O_NOFOLLOW, reguläre Datei, Owner = aktueller User,
+    keine Gruppen-/Other-Bits (mode 0600), Kap 16 KiB."""
+    # getattr statt direkter Attribute: dieser Zweig ist unter Windows toter
+    # Code (dort läuft der NT-Zweig), die Typprüfung kennt die Namen dann nicht.
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_nonblock = getattr(os, "O_NONBLOCK", 0)
+    geteuid = getattr(os, "geteuid", None)
+    if not (o_nofollow and o_nonblock and geteuid):
+        raise DiscoveryError("Plattform ohne prüfbare Dateirechte")
+    fd = os.open(path, os.O_RDONLY | o_nofollow | o_nonblock)
+    try:
+        st = os.fstat(fd)
+        if not (stat.S_ISREG(st.st_mode) and st.st_uid == geteuid()
+                and not st.st_mode & 0o077):
+            raise DiscoveryError(
+                "Discovery-Datei nicht privat: es muss eine reguläre Datei des "
+                "aktuellen Users mit Mode 0600 sein")
+        if st.st_size > 16384:
+            raise DiscoveryError("Discovery überschreitet 16 KiB")
+        data = os.read(fd, 16385)
+        if len(data) > 16384:
+            raise DiscoveryError("Discovery überschreitet 16 KiB")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _discovery_bytes(path: Path) -> bytes:
+    return (_windows_discovery_bytes if os.name == "nt"
+            else _posix_discovery_bytes)(path)
+
+
+def load_discovery(path: Path) -> dict[str, Any]:
+    """Liest und prüft connection.json; wirft bei verwaister/fremder/unsicherer Datei.
+
+    Die Berechtigungsprüfung (private_bytes) passiert VOR dem Parsen — der
+    Inhalt einer unsicheren Datei wird nie interpretiert.
     """
     if not path.is_file():
         raise DiscoveryError(
@@ -81,8 +235,12 @@ def load_discovery(path: Path) -> dict[str, Any]:
             "(LYNX läuft nicht oder Remote Control ist deaktiviert)"
         )
     try:
-        info = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = _discovery_bytes(path)
+    except OSError as exc:
+        raise DiscoveryError(f"Discovery-Datei nicht lesbar: {path}: {exc}") from exc
+    try:
+        info = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DiscoveryError(f"Discovery-Datei unlesbar: {path}: {exc}") from exc
     if not isinstance(info, dict):
         raise DiscoveryError("Discovery-Datei enthält kein JSON-Objekt")
@@ -90,9 +248,19 @@ def load_discovery(path: Path) -> dict[str, Any]:
         raise DiscoveryError(
             f"unerwartetes Protokoll {info.get('protocol')!r}, erwarte {PROTOCOL!r}"
         )
+    if info.get("host", "127.0.0.1") != "127.0.0.1":
+        raise DiscoveryError(
+            f"unerwartete Adresse {info.get('host')!r}, erwarte 127.0.0.1"
+        )
     for field in ("port", "pid", "token"):
         if field not in info:
             raise DiscoveryError(f"Discovery-Datei fehlt Feld {field!r}")
+    port, pid = info["port"], info["pid"]
+    if not (isinstance(port, int) and not isinstance(port, bool)
+            and 0 < port <= 65535):
+        raise DiscoveryError("port ist keine gültige TCP-Portnummer")
+    if not (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0):
+        raise DiscoveryError("pid ist keine gültige Prozess-ID")
     token = info["token"]
     if not (isinstance(token, str) and len(token) == 64
             and all(c in "0123456789abcdef" for c in token)):
