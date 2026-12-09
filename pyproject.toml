@@ -32,7 +32,9 @@ Homepage = "https://github.com/Ka1-S/LYNX-SHARE"
 
 [dependency-groups]
 dev = [
+    "pyright>=1.1.414",
     "pytest>=8",
+    "ruff>=0.17.6",
 ]
 
 [tool.hatch.build.targets.wheel]

@@ -1,0 +1,57 @@
+name: CI
+
+# Definition von "sauber": ruff + pyright + pytest, auf Windows (Zielplattform,
+# inkl. DACL-Prüfung der Discovery-Datei) und Linux (POSIX-Zweig, zeigt
+# Plattformfehler im Client). LYNX selbst wird nicht benötigt: alle Tests
+# laufen gegen den Mock-Listener bzw. eine erfundene Discovery-Datei.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_LINK_MODE: copy   # Runner: Cache und Arbeitsbaum können verschiedene Volumes sein
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+
+      - name: Abhängigkeiten aus dem Lock
+        run: uv sync --locked --all-groups
+
+      - name: ruff
+        run: uv run --locked ruff check .
+
+      - name: pyright
+        run: uv run --locked pyright
+
+      - name: pytest
+        run: uv run --locked pytest -q
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Wheel/SDist bauen und als lauffähig prüfen
+        run: |
+          uv build
+          uvx --from dist/lynx_mcp-0.1.0-py3-none-any.whl lynx-mcp --help
