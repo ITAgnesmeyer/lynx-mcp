@@ -57,7 +57,6 @@ jobs:
           WHEEL=$(ls dist/lynx_mcp-*.whl) && uvx --from "$WHEEL" lynx-mcp --help
 
   debug-sid:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: astral-sh/setup-uv@v5
