@@ -29,12 +29,18 @@ The package name (`lynx-mcp`) matches the console script, so the usual uv
 launch paths work:
 
 ```console
-uvx --from D:\github\LYNX-MCP lynx-mcp        # locally from this repo
+uv run --directory D:\github\LYNX-MCP lynx-mcp   # from the checkout: latest source
+uv run lynx-mcp --help                           # inside the repo
 uv tool install D:\github\LYNX-MCP && lynx-mcp   # permanently installed
-uv run lynx-mcp --help                      # inside the repo
+uvx --from D:\github\LYNX-MCP lynx-mcp           # cached wheel: only as fresh as
+                                                 # its version -- see note below
 ```
 
-Once published to PyPI, `uvx lynx-mcp` is enough.
+Once published to PyPI, `uvx lynx-mcp` is enough. **Note on `uvx --from <dir>`:**
+uv caches the built wheel keyed by name + version, so from a checkout whose
+`pyproject.toml` version was not bumped it can keep serving a stale build --
+bump the version with every release or start the checkout with `uv run
+--directory` (the configuration example below does the latter).
 
 ### MCP client configuration (example)
 
@@ -42,8 +48,8 @@ Once published to PyPI, `uvx lynx-mcp` is enough.
 {
   "mcpServers": {
     "lynx": {
-      "command": "uvx",
-      "args": ["--from", "<PATH TO THIS REPO>", "lynx-mcp"],
+      "command": "uv",
+      "args": ["run", "--directory", "<PATH TO THIS REPO>", "lynx-mcp"],
       "env": {
         "LYNX_CONTROL_DISCOVERY": "%APPDATA%\\LYNX\\control\\connection.json",
         "LYNX_MCP_OUT_DIR": "%LOCALAPPDATA%\\lynx-mcp\\out"
@@ -114,8 +120,8 @@ The test host has its own CLI: `python -m lynx_mcp.testhost {start,stop,status}`
 
 ## Tools (full remote-control surface)
 
-All 29 ops of build `0.1.31.1` are covered by 28 MCP tools (live verified,
-most recently on build `0.1.33`); the 29th works on project files without an op:
+All 29 ops of build `0.1.31.1` are covered by 29 MCP tools (live verified,
+most recently on build `0.1.33`); two more do local file work without an op:
 `lynx_export` (headless export via LYNX.exe, cleanly derivable from the API)
 and `lynx_project_create` (new native `.lynx` projects, see below):
 

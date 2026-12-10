@@ -27,12 +27,18 @@ Der Paketname (`lynx-mcp`) entspricht dem Console-Script, damit die üblichen
 uv-Startwege funktionieren:
 
 ```console
-uvx --from D:\github\LYNX-MCP lynx-mcp        # lokal aus diesem Repo
+uv run --directory D:\github\LYNX-MCP lynx-mcp   # aus dem Checkout: aktueller Quellcode
+uv run lynx-mcp --help                           # innerhalb des Repos
 uv tool install D:\github\LYNX-MCP && lynx-mcp   # dauerhaft installiert
-uv run lynx-mcp --help                      # innerhalb des Repos
+uvx --from D:\github\LYNX-MCP lynx-mcp           # Wheel-Cache: nur so frisch wie die
+                                                 # Version -- Hinweis siehe unten
 ```
 
-Nach einem Publish auf PyPI genügt `uvx lynx-mcp`.
+Nach einem Publish auf PyPI genügt `uvx lynx-mcp`. **Hinweis zu `uvx --from <Ordner>`:**
+uv cached das gebaute Wheel über Name + Version. Aus einem Checkout, dessen
+`pyproject.toml`-Version nicht hochgezogen wurde, kann dabei ein alter Stand
+ausgeliefert werden -- also bei jedem Release die Version mitheben oder den
+Checkout per `uv run --directory` starten (so tut es das Konfigurationsbeispiel unten).
 
 ### MCP-Client-Konfiguration (Beispiel)
 
@@ -40,8 +46,8 @@ Nach einem Publish auf PyPI genügt `uvx lynx-mcp`.
 {
   "mcpServers": {
     "lynx": {
-      "command": "uvx",
-      "args": ["--from", "<PFAD ZU DIESEM REPO>", "lynx-mcp"],
+      "command": "uv",
+      "args": ["run", "--directory", "<PFAD ZU DIESEM REPO>", "lynx-mcp"],
       "env": {
         "LYNX_CONTROL_DISCOVERY": "%APPDATA%\\LYNX\\control\\connection.json",
         "LYNX_MCP_OUT_DIR": "%LOCALAPPDATA%\\lynx-mcp\\out"
@@ -113,8 +119,8 @@ Der Test-Host hat eine eigene CLI: `python -m lynx_mcp.testhost {start,stop,stat
 
 ## Tools (vollständige Remote-Control-Fläche)
 
-Alle 29 Ops des Builds `0.1.31.1` sind in 28 MCP-Tools abgebildet (live
-verifiziert, zuletzt auf Build `0.1.33`); das 29. arbeitet ohne Op an
+Alle 29 Ops des Builds `0.1.31.1` sind in 29 MCP-Tools abgebildet (live
+verifiziert, zuletzt auf Build `0.1.33`); zwei weitere arbeiten lokal an
 Dateien statt am Protokoll: `lynx_export` (Headless-Export über LYNX.exe, aus
 der API sauber ableitbar) und `lynx_project_create` (neue native `.lynx`-
 Projekte, s. unten):

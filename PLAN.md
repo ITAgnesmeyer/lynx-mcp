@@ -165,14 +165,15 @@ Plugin-States (Allowlist).*
 | M5 | `lynx_patch` (JSON Patch) + Edge-Cases | Tempo+Umbenennung in **einem** Undo-Schritt; dangling refs/`changed`/`busy`/`uncertain` sauber gemappt; Write-once-Verhalten nachgewiesen | ✅ live: Patch = genau 1 Revision/1 Undo; No-op-undos ohne Revisionsschritt |
 | M6 | Härtung & Doku | Tool-Beschreibungen mit Protocol-Regeln; Logs anonymisiert; Config-Doku; Optional: Upstream-PR als `examples/mcp_server.py` | ✅ Beschreibung/Doku/Härtung (inkl. private-DACL-Prüfung) fertig; nur optionale Upstream-PR steht aus |
 | M7 | `lynx_project_create` — neue native `.lynx`-Dateien (lynx-json/1), leer oder mit Audio-Tracks aus WAV/AIFF/FLAC | geschriebene Datei öffnet in LYNX mit einem Track pro Datei (Channels, Mixer-Inserts, Clip-Längen); ohne Verbindung lauffähig | ✅ live verifiziert (Dez 2026: 11-Stem-Projekt, `lynx_session` zeigt Channels/Clips; Tests grün) |
+| M8 | Kompositions-Tools: `lynx_track_names`, `lynx_playlist_group`, `lynx_position`, `lynx_playlist_split` — Mehrschritt-Choreographien als je **ein** MCP-Call mit internem Read-before-write | Namen/Gruppe/Split landen in genau **einem** Undo; Split entspricht `Song::splitClip` (Offsets, Fade-Reset an der Schnittkante); Guards (`busy`, Crossfade/Envelope/Groove, Kantenberührung) antworten vor dem Write | ✅ live verifiziert (Dez 2026: Split aller 11 Clips → 22, Session-Neustart inklusive; Version 0.2.0) |
 
 Geschätzter Aufwand: M0–M2 ≈ 0,5 Tage, M3 ≈ 0,5 Tage, M4–M5 ≈ 1–1,5 Tage (Testarbeit mit
 laufendem LYNX), M6 ≈ 0,5 Tage, M7 ≈ 0,5 Tage (Format-Analyse + Header-Parser).
 
 ## 6. Projektlayout
 
-Repo-Wurzel ist der **neu anzulegende Ordner außerhalb von `D:\audacity\LYNX`** (Pfad noch
-zu wählen, z. B. `D:\projects\lynx-mcp\`):
+Repo-Wurzel ist ein eigenes Repo außerhalb von `D:\audacity\LYNX` (heute:
+`D:\github\LYNX-MCP`, GitHub `ITAgnesmeyer/lynx-mcp`):
 
 ```
 <repo-root>\                    (eigenes Repo, außerhalb von D:\audacity\LYNX)
