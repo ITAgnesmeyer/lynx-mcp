@@ -25,6 +25,7 @@ import secrets
 import socket
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,10 @@ def _windows_discovery_bytes(path: Path) -> bytes:
     no reparse point, owner = current user, DACL grants SYSTEM
     (S-1-5-18) besides the owner. The read goes through exactly this handle
     (no TOCTOU window), capped at 16 KiB."""
+    # guard purely for pyright's platform narrowing (ctypes.WinDLL and the
+    # whole wintypes module exist only in the win32 type stubs)
+    if sys.platform != "win32":
+        raise DiscoveryError("the DACL check only runs on Windows")
     import ctypes as ct
     from ctypes import wintypes as wt
 
