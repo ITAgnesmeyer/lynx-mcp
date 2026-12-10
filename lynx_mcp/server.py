@@ -6,10 +6,11 @@ Write operations require stopped playback and a fresh fence triple
 (projectId/epoch/revision -- set server-side, never by the caller);
 never automatically repeat an `uncertain` error; after a structural change
 always read again; patches never touch assets/paths/plugin states (allowlist).
-With LYNX running `--demo` four more ops appear (file.save, ui.open,
-file.export, mixer.route -> 58 total); this package adds lynx_save,
-lynx_project_open, lynx_mixer_route and the live export path for them, plus
-local file work (lynx_project_create) and the opt-in host tool lynx_host.
+With LYNX running `--demo` 29 more ops appear (58 total: ui.*, file.save,
+file.export, mixer.route, midi, sessions, app.quit); this package adds
+lynx_save, lynx_project_open, lynx_mixer_route, lynx_ui_action (the key-map
+catalogue ACTIONS.md) and the live export path, plus local file work
+(lynx_project_create) and the opt-in host tool lynx_host.
 
 Token discipline: discovery is only read inside the client; the token appears in
 no response, no log, no schema. stdout belongs to the MCP protocol.
@@ -833,6 +834,34 @@ def lynx_mixer_route(from_index: int, to_index: int, kind: str = "route",
     return _demo_call("mixer.route",
                       {"from": from_index, "to": to_index, "kind": kind,
                        "level": level})
+
+
+# ui.action runs LYNX's own keyboard actions; quitting is the host tool's job.
+_UI_ACTION_BLOCKED = frozenset({"file.exit"})
+
+
+@mcp.tool()
+def lynx_ui_action(id: str) -> dict[str, Any]:  # id = the protocol's arg name
+    """Run one of LYNX's 458 key-map actions exactly as its shortcut would (demo mode).
+
+    id = the action's stable id. The full catalogue with what each action
+    does, its panel context and default key lives next to this skill in
+    ACTIONS.md -- pick from there, do not guess. LYNX answers "No action
+    ran" when the id does not fit the current state (wrong panel focus,
+    layout, selection): that is a diagnosis, not a retry hint. Selection
+    based ids (playlist./pianoRoll./rack.) act on what is selected NOW.
+    Every run marks the fence stale (an action may have edited the song),
+    so read again before any write. file.exit is refused (lynx_host owns
+    the process); prefer the typed tools (and lynx_save/_open/_export)
+    over file.* ids -- those dialogs block the UI. Needs --demo."""
+    if id in _UI_ACTION_BLOCKED:
+        return {"error": "invalid",
+                "detail": 'file.exit quits LYNX -- stop the instance with '
+                          'lynx_host(action="stop") or ask the user'}
+    r = _demo_call("ui.action", {"id": id})
+    if r.get("ran"):
+        _fence.mark_stale("ui-action")   # only a read knows what it changed
+    return r
 
 
 def _stem_of(path: str) -> str:

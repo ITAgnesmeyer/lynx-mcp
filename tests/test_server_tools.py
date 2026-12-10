@@ -955,3 +955,22 @@ def test_host_stop_marks_the_fence_stale(mock, monkeypatch):
     assert server._fence.stale_reason == "host-stop"
     server._fence.stale_reason = None
 
+
+# --- lynx_ui_action (demo key-map runner) ----------------------------------------
+
+def test_ui_action_runs_and_ages_the_fence(mock):
+    mock.respond("ui.action", {"ran": "transport.playFromStart"})
+    r = server.lynx_ui_action("transport.playFromStart")
+    assert r["ran"] == "transport.playFromStart"
+    assert server._fence.stale_reason == "ui-action"
+    server._fence.stale_reason = None
+
+
+def test_ui_action_guards_and_passthrough(mock):
+    assert server.lynx_ui_action("file.exit")["error"] == "invalid"
+    assert mock.requests == []                  # quit stays the host tool's job
+    mock.error("ui.action", 'No action ran for "pianoRoll.quantize"', "invalid")
+    r = server.lynx_ui_action("pianoRoll.quantize")
+    assert r["error"] == "invalid" and "No action ran" in r["detail"]
+    assert server._fence.stale_reason != "ui-action"   # a failed run changed nothing
+

@@ -67,7 +67,7 @@ dem Server, LYNX über `lynx_host` zu starten/beenden.)
 Unter [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
 liegt das Workflow-Skill (OpenCode/Claude-Code-Format) für Clients, die Skills
 unterstützen — durchgehend englisch, damit jede KI danach handeln kann: die
-Choreographie aller 35 Tools in Tabellen, ein Fehler-Vokabular, zehn
+Choreographie aller 36 Tools in Tabellen, ein Fehler-Vokabular, zehn
 durchgespielte Rezepte und ein Abschnitt zur Fehlersuche. MCP-Clients ohne
 Skill-Support brauchen es nicht — die Regeln stecken auch in den
 Tool-Beschreibungen.
@@ -100,10 +100,12 @@ uv run python -m lynx_mcp.testhost stop          # nur die von testhost gestarte
   Installation (kein Standardort) genügt `setx LYNX_EXE "D:\pfad\zu\LYNX.exe"`.
   Eine Projektdatei lässt sich optional mit `--project` übergeben (`--projekt` weiterhin).
 - `--demo` startet `LYNX.exe --demo` (Entwickler-Automatisierungsmodus, LYNX-Doku
-  `DEMO_MODE.md`): Die API bekommt `file.save`, `ui.open`, `file.export` und
-  `mixer.route` — das brauchen `lynx_save`, `lynx_project_open`,
-  `lynx_mixer_route` und der Live-Export. Ohne `--demo` antworten diese Tools
-  mit `demo_mode`. `status` zeigt, ob die Instanz mit `--demo` läuft.
+  `DEMO_MODE.md`): Die API bekommt 29 Extra-Ops — `file.save`, `ui.open`,
+  `file.export`, `mixer.route`, die ganze `ui.*`-Maschine; abgebildet sind
+  `lynx_save`, `lynx_project_open`, `lynx_mixer_route`, `lynx_ui_action` (die
+  458 KeyMap-Aktionen, Katalog in `skills/lynx-remote-control/ACTIONS.md`)
+  und der Live-Export. Ohne `--demo` antworten diese Tools mit `demo_mode`.
+  `status` zeigt, ob die Instanz mit `--demo` läuft.
 - Snapshots (`lynx_snapshot`) und Export-Arbeitsdateien landen im Quellen-Checkout
   unter `out/`, sonst unter `%LOCALAPPDATA%\lynx-mcp\out` — mit Env
   `LYNX_MCP_OUT_DIR` frei wählbar; als Werkzeug des Agenten wichtiger: beide
@@ -137,8 +139,8 @@ Alle 29 Ops des Builds `0.1.31.1` sind in 29 MCP-Tools abgebildet (live
 verifiziert, zuletzt auf Build `0.1.34`); zwei weitere arbeiten lokal an
 Dateien statt am Protokoll: `lynx_export` (Headless-Export über LYNX.exe, aus
 der API sauber ableitbar) und `lynx_project_create` (neue native `.lynx`-
-Projekte, s. unten). Drei weitere nutzen LYNX' `--demo`-Automatisierungsmodus
-(4 Extra-Ops, 58 gesamt), und eins führt den Test-Host selbst aus (Opt-in über
+Projekte, s. unten). Vier weitere nutzen LYNX' `--demo`-Automatisierungsmodus
+(29 Extra-Ops, 58 gesamt), und eins führt den Test-Host selbst aus (Opt-in über
 Env `LYNX_MCP_ALLOW_HOST=1`):
 
 | Bereich | Tools |
@@ -150,7 +152,7 @@ Env `LYNX_MCP_ALLOW_HOST=1`):
 | Transport/Historie | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
 | Export | `lynx_export` (Audio-Render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` als Bereich, `out_dir`/`filename` als Ziel) |
 | Projektdateien | `lynx_project_create` (neue native `.lynx`: leer oder ein Audio-Track pro `wav`/`aif`/`flac`; ohne Verbindung) |
-| Demo-Modus (`--demo`) | `lynx_save` (speichern/Storage ohne Strg+S) · `lynx_project_open` (Projekt öffnen, gesichert) · `lynx_mixer_route` (Route/Sidechain zwischen Mixer-Strips) |
+| Demo-Modus (`--demo`) | `lynx_save` (speichern/Storage ohne Strg+S) · `lynx_project_open` (Projekt öffnen, gesichert) · `lynx_mixer_route` (Route/Sidechain zwischen Mixer-Strips) · `lynx_ui_action` (eine der 458 KeyMap-Aktionen ausführen, Katalog in ACTIONS.md) |
 | Host-Steuerung (`LYNX_MCP_ALLOW_HOST=1`) | `lynx_host` (start/stop/status der Testhost-Instanz: `project` zum Start geöffnet, `demo`-Schalter, nie ein zweites LYNX, stop nur die eigene Instanz) |
 
 Das Fence-Tripel (`expectedProjectId`/`expectedEpoch`/`expectedRevision`) setzt der

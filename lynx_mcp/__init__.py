@@ -10,4 +10,4 @@ __all__ = ["__version__"]
 try:
     __version__ = version("lynx-mcp")
 except PackageNotFoundError:  # running straight from the repo, without install
-    __version__ = "0.3.1"
+    __version__ = "0.4.0"

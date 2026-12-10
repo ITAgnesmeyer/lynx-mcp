@@ -87,9 +87,10 @@ sicher verkettete Headless-Schiene `project.read` → natives `.lynx` →
 RC-Listener startet) — und `lynx_project_create`, das neue `.lynx`-Dateien
 schreibt, weil das Protokoll weder `project.new` noch Asset-Import kennt.
 Mit LYNX im `--demo`-Modus (Entwickler-Automatisierung, Doku `DEMO_MODE.md`)
-kommen vier Extra-Ops hinzu (58 gesamt) — abgedeckt als `lynx_save`,
-`lynx_project_open`, `lynx_mixer_route` und der Live-Zweig von `lynx_export`;
-ohne `--demo` antworten diese Tools mit `demo_mode`. Mit Env
+kommen 29 Extra-Ops hinzu (58 gesamt) — abgedeckt als `lynx_save`,
+`lynx_project_open`, `lynx_mixer_route`, `lynx_ui_action` (Katalog der 458
+KeyMap-Aktionen in `skills/lynx-remote-control/ACTIONS.md`) und der Live-Zweig
+von `lynx_export`; ohne `--demo` antworten diese Tools mit `demo_mode`. Mit Env
 `LYNX_MCP_ALLOW_HOST=1` schließlich startet/beendet der Server den Test-Host
 selbst als Tool (`lynx_host`) — der bewusste Bruch der Regel, dass der Server
 nie an den LYNX-Prozess fasst, und auch dann nur an die eigene Instanz.
@@ -127,6 +128,7 @@ nie an den LYNX-Prozess fasst, und auch dann nur an die eigene Instanz.
 | `lynx_save` | `file.save` (Demo) | Speichern ohne Dialog: ohne `path` die eigene Datei (Untitled braucht `path`), mit `path` Save-as (absolut, `.lynx`; bestehende andere Datei braucht `overwrite`); `new_version` = Speichere neue Version, schließt `path` aus; nur Persistenz — Revision/Undo bleiben unberührt |
 | `lynx_project_open` | `ui.open` (Demo) | Projekt/Import öffnen (`.lynx/.flp/.als/.flm/.dawproject/.band/.blx`); verweigert bei ungespeicherten Änderungen (`unsaved_changes`, außer `discard_unsaved`); Fence wird nach dem Laden neu eingelesen; langer Load nach Watchdog-Timeout wird gepollt, nie wiederholt gesendet |
 | `lynx_mixer_route` | `mixer.route` (Demo) | Routing zwischen Mixer-Indices (0 = Master) in 1 Undo: `kind` route/routeOnly/sidechain/sidechainOnly, `level` 0..1.25 linear; Bereichs-Check gegen `session.inspect`, Sidechain-Ziel ≠ Master vor dem Call |
+| `lynx_ui_action` | `ui.action` (Demo) | Führt eine der 458 KeyMap-Aktionen als ihren Shortcut aus; Katalog (id/Beschreibung/Context/Keys) in `skills/lynx-remote-control/ACTIONS.md`, aus `KeyMap.cpp` extrahiert; `file.exit` refusiert (Prozesshoheit liegt bei `lynx_host`), jeder Lauf setzt den Fence stale |
 | `lynx_host` | kein Op — testhost-Funktionen im Serverprozess | Start/Stopp/Lage der Test-Instanz; nur mit Env `LYNX_MCP_ALLOW_HOST=1` (sonst `host_disabled`); start startet nie ein zweites LYNX (`foreign_running`-Prüfung über die Discovery-PID), stop beendet nur die eigene Instanz (PID-State + Bildname); `project` (absolut, `.lynx`) und `demo=true` wie beim CLI |
 
 Live-verifizierte Protokoll-Details (Probing Nov 2026, Build 0.1.31.1; Ritt
@@ -178,6 +180,7 @@ Plugin-States (Allowlist).*
 | M7 | `lynx_project_create` — neue native `.lynx`-Dateien (lynx-json/1), leer oder mit Audio-Tracks aus WAV/AIFF/FLAC | geschriebene Datei öffnet in LYNX mit einem Track pro Datei (Channels, Mixer-Inserts, Clip-Längen); ohne Verbindung lauffähig | ✅ live verifiziert (Dez 2026: 11-Stem-Projekt, `lynx_session` zeigt Channels/Clips; Tests grün) |
 | M8 | Kompositions-Tools: `lynx_track_names`, `lynx_playlist_group`, `lynx_position`, `lynx_playlist_split` — Mehrschritt-Choreographien als je **ein** MCP-Call mit internem Read-before-write | Namen/Gruppe/Split landen in genau **einem** Undo; Split entspricht `Song::splitClip` (Offsets, Fade-Reset an der Schnittkante); Guards (`busy`, Crossfade/Envelope/Groove, Kantenberührung) antworten vor dem Write | ✅ live verifiziert (Dez 2026: Split aller 11 Clips → 22, Session-Neustart inklusive; Version 0.2.0) |
 | M9 | Demo-Modus-Tools: `lynx_save`, `lynx_project_open`, `lynx_mixer_route` + Live-Zweig in `lynx_export` (`file.export`), Testhost `--demo` | Save/Open/Route und Live-Render als einzelne Calls gegen die laufende Instanz; ohne `--demo` sauber `demo_mode`; Guards (`unsaved_changes`, `exists`, Bereich/Kind) vor dem Call; 5-s-Watchdog überbracht statt wiederholt | ✅ live verifiziert (Dez 2026, Build 0.1.34: Save/Open/Routing/Sidechain-Undo, Live-WAV 159 MB im 9-Sekunden-Fenster; Version 0.3.0/0.3.1) |
+| M10 | `lynx_ui_action` + Aktions-Katalog: die 458 KeyMap-Aktionen aus `KeyMap.cpp` (inkl. loop-generierter) als `ACTIONS.md` im Skill — id/Beschreibung/Panel-Context/Default-Keys, mit Intent-Schnellwahltabelle | Die KI wählt eine Aktion aus dem Katalog statt zu raten; `No action ran` als Zustands-Diagnose dokumentiert; `file.exit` refusiert (Prozesshoheit bleibt bei `lynx_host`); jeder erfolgreiche Lauf setzt den Fence stale | ✅ live verifiziert (Dez 2026, Build 0.1.34: zoom-Aktionen laufen, Revision bleibt 4, Fence `ui-action`; Katalog-Vollständigkeit gegen Quelle geprüft; Version 0.4.0) |
 
 Geschätzter Aufwand: M0–M2 ≈ 0,5 Tage, M3 ≈ 0,5 Tage, M4–M5 ≈ 1–1,5 Tage (Testarbeit mit
 laufendem LYNX), M6 ≈ 0,5 Tage, M7 ≈ 0,5 Tage (Format-Analyse + Header-Parser).

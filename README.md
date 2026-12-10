@@ -68,7 +68,7 @@ the server into starting/stopping LYNX via `lynx_host`.)
 
 [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
 is the workflow skill for that file set (OpenCode/Claude Code format), written in
-English so any model can act on it: the choreography of all 35 tools in tables,
+English so any model can act on it: the choreography of all 36 tools in tables,
 an error vocabulary, ten worked recipes and a troubleshooting section. MCP
 clients without skill support don't need it — the rules are also in the tool
 descriptions.
@@ -101,10 +101,12 @@ uv run python -m lynx_mcp.testhost stop      # only the instance started by test
   installation (non-standard location), `setx LYNX_EXE "D:\path\to\LYNX.exe"`
   suffices. A project file can optionally be passed with `--project` (`--projekt` still works).
 - `--demo` starts `LYNX.exe --demo` (developer automation mode, see the LYNX
-  docs `DEMO_MODE.md`): the API gains `file.save`, `ui.open`, `file.export` and
-  `mixer.route`, which is what `lynx_save`, `lynx_project_open`,
-  `lynx_mixer_route` and the live export path need. Without it those tools
-  answer `demo_mode`. `status` shows whether the instance runs with `--demo`.
+  docs `DEMO_MODE.md`): the API gains 29 ops — `file.save`, `ui.open`,
+  `file.export`, `mixer.route`, the whole `ui.*` view machine; mapped are
+  `lynx_save`, `lynx_project_open`, `lynx_mixer_route`, `lynx_ui_action` (the
+  458 key-map actions, catalogue in `skills/lynx-remote-control/ACTIONS.md`)
+  and the live export path. Without it those tools answer `demo_mode`.
+  `status` shows whether the instance runs with `--demo`.
 - Snapshots (`lynx_snapshot`) and export working files land in `out/` inside a
   source checkout, otherwise in `%LOCALAPPDATA%\lynx-mcp\out` — freely
   selectable via env `LYNX_MCP_OUT_DIR`; more important as the agent's tool:
@@ -137,8 +139,8 @@ The test host has its own CLI: `python -m lynx_mcp.testhost {start,stop,status}`
 All 29 ops of build `0.1.31.1` are covered by 29 MCP tools (live verified,
 most recently on build `0.1.34`); two more do local file work without an op:
 `lynx_export` (headless export via LYNX.exe, cleanly derivable from the API)
-and `lynx_project_create` (new native `.lynx` projects, see below). Three more
-use LYNX's `--demo` automation mode (4 extra ops, 58 total), and one runs the
+and `lynx_project_create` (new native `.lynx` projects, see below). Four more
+use LYNX's `--demo` automation mode (29 extra ops, 58 total), and one runs the
 test host itself (opt-in via env `LYNX_MCP_ALLOW_HOST=1`):
 
 | Area | Tools |
@@ -150,7 +152,7 @@ test host itself (opt-in via env `LYNX_MCP_ALLOW_HOST=1`):
 | Transport/history | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
 | Export | `lynx_export` (audio render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` as range, `out_dir`/`filename` as target) |
 | Project files | `lynx_project_create` (new native `.lynx`: empty, or one audio track per `wav`/`aif`/`flac`; no connection needed) |
-| Demo mode (`--demo`) | `lynx_save` (save/Save-as, no Ctrl+S) · `lynx_project_open` (open a project, guarded) · `lynx_mixer_route` (route/sidechain between Mixer strips) |
+| Demo mode (`--demo`) | `lynx_save` (save/Save-as, no Ctrl+S) · `lynx_project_open` (open a project, guarded) · `lynx_mixer_route` (route/sidechain between Mixer strips) · `lynx_ui_action` (run one of the 458 key-map actions, catalogue in ACTIONS.md) |
 | Host control (`LYNX_MCP_ALLOW_HOST=1`) | `lynx_host` (start/stop/status of the testhost instance: `project` opened at startup, `demo` flag, never a second LYNX, stop only its own instance) |
 
 The server sets the fence triple (`expectedProjectId`/`expectedEpoch`/

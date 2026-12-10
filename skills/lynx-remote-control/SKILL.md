@@ -10,8 +10,9 @@ description: >
 # Operating LYNX Remote Control
 
 `lynx-mcp` is an MCP server (stdio) that mirrors the local TCP API of a **running**
-LYNX-SHARE instance (protocol `lynx-control/1`). It neither starts nor installs
-LYNX, and it does not belong to LYNX.
+LYNX-SHARE instance (protocol `lynx-control/1`). It does not install LYNX, and it
+does not belong to LYNX; it only starts or stops an instance through the opt-in
+`lynx_host` (env `LYNX_MCP_ALLOW_HOST=1`).
 
 Every protocol rule is already stated in the individual tool descriptions. This
 skill supplies what no single tool can: the **choreography across tools** -- which
@@ -57,7 +58,7 @@ token.
 7. **Replies are capped** at roughly 200 KiB. A large answer comes back as
    `{"truncated": true, ...}` -- then read to disk (`lynx_snapshot`) or paginate.
 
-## Tool map (35 tools)
+## Tool map (36 tools)
 
 ### Observe -- no side effects
 
@@ -117,15 +118,16 @@ token.
 
 ### Demo mode -- only when LYNX runs with `--demo`
 
-Developer automation mode (LYNX docs `DEMO_MODE.md`): the API gains view,
-file and routing ops. `lynx_describe()` lists them when present; without
-`--demo` the tools below answer `demo_mode`.
+Developer automation mode (LYNX docs `DEMO_MODE.md`): the API gains 29 more
+ops -- view, file, routing and the whole action machine. `lynx_describe()`
+lists them when present; without `--demo` the tools below answer `demo_mode`.
 
 | Tool | Contract |
 |---|---|
 | `lynx_save(path?, new_version=false, overwrite=false)` | Saves the project through `file.save` -- no dialog, no Ctrl+S. Without `path` it writes the project's own file (untitled: `path` required); with `path` it is a Save-as (absolute `.lynx`; an existing other file needs `overwrite=true`). `new_version` = File > Save new version. Persists, changes nothing: revision/undo untouched; `modified: false` in the reply confirms the disk matches. |
 | `lynx_project_open(path, discard_unsaved=false, timeout_s=120)` | Opens a project through `ui.open` (`.lynx` and the import formats `.flp`/`.als`/`.flm`/`.dawproject`/`.band`/`.blx`). LYNX never asks the open project, so the tool **refuses while changes are unsaved** (`unsaved_changes`) unless `discard_unsaved=true`. The fence is refreshed from the opened project; a long load that outlives LYNX's 5 s watchdog is awaited, not re-sent. |
 | `lynx_mixer_route(from_index, to_index, kind="route", level?)` | Routes one Mixer strip to another in **one undo step** (`mixer.route`): `route`/`routeOnly`/`sidechain`/`sidechainOnly`, 0 = Master (sidechains need an insert as target), `level` 0..1.25 linear for the route kinds. Loop routes are refused by LYNX. Reply carries the from track's sends. |
+| `lynx_ui_action(id)` | Runs one of LYNX's **458 key-map actions** (`ui.action`), exactly as its shortcut key does. Pick the id from **`ACTIONS.md` in this skill folder** -- the full catalogue with what each action does, its panel context and its default key; do not invent ids. LYNX's `No action ran` answer means panel/focus/layout did not fit the action -- fix the state (a `panel.*` action first) or leave it to the user. Every run ages the fence: read again before writing. `file.exit` is refused (lynx_host owns the process); prefer the typed tools and the save/open/export trio over `file.*`. |
 
 ### Host control -- only with env `LYNX_MCP_ALLOW_HOST=1`
 
@@ -146,7 +148,7 @@ Tools answer with plain JSON and treat an `"error"` key as the failure signal.
 | `no_snapshot` | A full read is missing for this call. | `lynx_read scope=summary` or `lynx_snapshot`, then retry. |
 | `invalid` | Argument rejected locally, nothing was transmitted. | Fix the argument -- `detail` names the limit -- then repeat. |
 | `unsupported` | This build lacks the op. | `lynx_describe()`; fall back to `lynx_patch`. |
-| `demo_mode` | The op needs LYNX's `--demo` automation mode (save/open/route tools, live export). | Ask for a demo-mode start (`testhost start --demo`, or `lynx_host(action="start", demo=true)` where enabled) or fall back: the user's Ctrl+S, File > Open, or the offline export chain. |
+| `demo_mode` | The op needs LYNX's `--demo` automation mode (save/open/route/action tools, live export). | Ask for a demo-mode start (`testhost start --demo`, or `lynx_host(action="start", demo=true)` where enabled) or fall back: the user's Ctrl+S, File > Open, or the offline export chain. |
 | `host_disabled` | `lynx_host` is off (env `LYNX_MCP_ALLOW_HOST` not set on the server). | Use the CLI path (`python -m lynx_mcp.testhost ...`) or ask the user to enable it in the MCP config. |
 | `busy` | LYNX is busy (playback or recording). | `lynx_transport action=stop`, or wait. |
 | `protocol` | Wire or framing fault. | Re-read; if it persists, stop and report to the user. |
@@ -296,6 +298,7 @@ work locally.
 | `token not usable` | LYNX rotated the token (restart). A retry re-reads the file; if it persists the instance is gone. |
 | `LYNX ended the connection` | The instance closed. `transport.stop` may still work once (documented), nothing else. |
 | Revision "did not advance" | A write reported success but the revision stayed -- report it, do not assume the change landed. |
+| `No action ran for "…"` | The `lynx_ui_action` id does not fit the state -- its panel is not open/focused or the layout is wrong. Open the panel (a `panel.*` action) and decide from ACTIONS.md whether the action applies at all; repeating it unchanged does nothing. |
 | A tool added to the source is missing/unknown | The bridge was likely started with `uvx --from <dir>`, whose wheel cache is keyed by name+version and can serve a stale build after an un-bumped version. Start it as `uv run --directory <repo> lynx-mcp` instead (always the checkout), or bump the version and `uv cache clean lynx-mcp`. |
 
 ## Limits and what this server will not do
@@ -305,7 +308,8 @@ work locally.
   instance the testhost itself started. Only `lynx_transport` touches
   playback, and `lynx_export` spawns a separate headless render process (in
   demo mode it renders inside the running instance instead, no extra process).
-  Demo mode adds file save/open and mixer routing -- never project deletion.
+  Demo mode adds file save/open, mixer routing and, through `lynx_ui_action`,
+  LYNX's own key-map actions -- never project deletion; `file.exit` stays refused.
 - No write leaves without a fresh fence; nothing is ever auto-repeated after an
   `uncertain` result.
 - `lynx_patch` cannot address assets, paths or plugin state -- deliberate, those
@@ -327,8 +331,10 @@ python -m lynx_mcp.testhost stop [--force]
 
 `--project` is optional and overrides any auto-detected demo project.
 `--demo` starts LYNX in developer automation mode (`LYNX.exe --demo`): the
-API gains `file.save`/`ui.open`/`file.export`/`mixer.route` and the tools
-`lynx_save`, `lynx_project_open`, `lynx_mixer_route` and the live export path.
+API gains 29 ops -- `file.save`/`ui.open`/`file.export`/`mixer.route`, the
+whole `ui.*` view machine and more; mapped are the tools `lynx_save`,
+`lynx_project_open`, `lynx_mixer_route`, `lynx_ui_action` (catalogue:
+**ACTIONS.md** next to this file) and the live export path.
 Where the MCP server runs with env `LYNX_MCP_ALLOW_HOST=1`, the tool
 `lynx_host(action="start"|"stop"|"status")` performs all of this in one call
 without a terminal.
