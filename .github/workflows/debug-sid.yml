@@ -1,5 +1,8 @@
 name: debug-sid
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci-debug-sid]
 permissions:
   contents: read
 jobs:
