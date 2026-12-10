@@ -59,7 +59,7 @@ Env-Variablen sind optional — Defaults siehe Abschnitt Test-Host.)
 Unter [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
 liegt das Workflow-Skill (OpenCode/Claude-Code-Format) für Clients, die Skills
 unterstützen — durchgehend englisch, damit jede KI danach handeln kann: die
-Choreographie aller 29 Tools in Tabellen, ein Fehler-Vokabular, acht
+Choreographie aller 31 Tools in Tabellen, ein Fehler-Vokabular, neun
 durchgespielte Rezepte und ein Abschnitt zur Fehlersuche. MCP-Clients ohne
 Skill-Support brauchen es nicht — die Regeln stecken auch in den
 Tool-Beschreibungen.
@@ -122,9 +122,9 @@ Projekte, s. unten):
 | Bereich | Tools |
 | --- | --- |
 | Observieren | `lynx_describe` · `lynx_status` · `lynx_session` · `lynx_changes` · `lynx_device_state` |
-| Lesen | `lynx_read` (scope `summary`/`pattern_notes`/`playlist`/`session`) · `lynx_snapshot` (JSON auf Disk, `out_dir`-Parameter) · `lynx_catalog` (instruments/effects) · `lynx_plugin_inspect` |
+| Lesen | `lynx_read` (scope `summary`/`pattern_notes`/`playlist`/`session`) · `lynx_snapshot` (JSON auf Disk, `out_dir`-Parameter) · `lynx_catalog` (instruments/effects) · `lynx_plugin_inspect` · `lynx_position` (Edit-Cursor in Ticks + Taktposition) |
 | Dokument | `lynx_patch` (JSON Patch, 1–128 Ops = 1 Undo) |
-| Typisierte Writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` · `lynx_track_names` · `lynx_playlist_group` |
+| Typisierte Writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` · `lynx_playlist_split` · `lynx_track_names` · `lynx_playlist_group` |
 | Transport/Historie | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
 | Export | `lynx_export` (Audio-Render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` als Bereich, `out_dir`/`filename` als Ziel) |
 | Projektdateien | `lynx_project_create` (neue native `.lynx`: leer oder ein Audio-Track pro `wav`/`aif`/`flac`; ohne Verbindung) |

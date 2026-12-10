@@ -509,6 +509,124 @@ def lynx_playlist_edit(edits: list[dict]) -> dict[str, Any]:
     return _write("playlist.edit", {"edits": edits})
 
 
+@mcp.tool()
+def lynx_position() -> dict[str, Any]:
+    """Edit cursor: transport position in ticks + bar/beat (status read).
+
+    Bar 1.1 is tick 0. Feeds lynx_playlist_split (tick=None uses the same
+    position). Fills the fence -- a write may follow without another read."""
+    st = _read("status")
+    pos, bt = int(st.get("positionTicks", 0)), int(st.get("barTicks", 3840)) or 3840
+    return _cap(dict(st, positionTicks=pos, bar=1 + pos / bt))
+
+
+@mcp.tool()
+def lynx_playlist_split(
+        tick: int | float | None = None) -> dict[str, Any]:  # noqa: PYI041 -- int = ticks, float = bar: the union is the point
+    """Split every clip the position cuts through -- one transaction, one undo.
+
+    tick=None splits at the edit cursor (lynx_position), an int is ticks, a
+    float a bar position (bar 1.1 = tick 0). Every clip with start < tick <
+    start+length becomes a left and a right half keeping gain, pan, pitch,
+    stretch, reversed, muted and offsetFraction; the sample offset moves on
+    the right half, so both pieces play the same source where the old clip
+    played. At an audio cut the fades vanish on the cut sides (LYNX' own
+    splitClip, as in the GUI). Clips that only touch the position, group
+    headers and empty rows stay as they are. playlist.edit cannot carry
+    crossfades, clip envelopes or grooves -- a crossing clip using one of
+    those aborts the whole call, nothing changes (split that one in the GUI).
+    Errors: busy (transport running), invalid (tick, too many crossing
+    clips), stale_fence, unsupported."""
+    if tick is not None and (isinstance(tick, bool) or not isinstance(tick, (int, float))):
+        return {"error": "invalid", "detail": "tick must be a number (ticks or bar)"}
+    st = _read("status")
+    if "error" in st:
+        return st
+    if st.get("playing"):
+        return {"error": "busy", "detail": "stop the transport before splitting"}
+    bt = int(st.get("barTicks", 3840)) or 3840
+    pos = int(st.get("positionTicks", 0))
+    cut = pos if tick is None else int(tick) if isinstance(tick, int) else round((tick - 1) * bt)
+    if cut < 0:
+        return {"error": "invalid", "detail": "split position before song start"}
+
+    clips: list[dict] = []
+    while True:  # the flat clip list, paged like lynx_read(scope=playlist)
+        pl = _read("playlist.inspect", {"offset": len(clips), "limit": 512})
+        if "error" in pl:
+            return pl
+        if pl.get("truncated"):
+            return {"error": "invalid", "detail": "inspect page too large -- retry the split"}
+        batch = pl.get("clips") or []
+        if not batch:
+            break
+        clips += batch
+        if len(clips) >= int(pl.get("totalClips", len(clips))) or len(clips) > 131072:
+            break
+    crossed = [(i, c) for i, c in enumerate(clips)
+               if isinstance(c.get("start"), int) and isinstance(c.get("length"), int)
+               and c["length"] >= 2 and c["start"] < cut < c["start"] + c["length"]]
+    if not crossed:
+        return {"changed": False, "cutTick": cut, "cutBar": 1 + cut / bt, "split": 0,
+                "note": "no clip crosses this position",
+                **{k: st[k] for k in ("projectId", "controlEpoch", "revision") if k in st}}
+    if len(crossed) > 64:
+        return {"error": "invalid", "detail": "too many clips cross the position (>64)"}
+    if any(c.get("crossfadeIn") or c.get("crossfadeOut") for _, c in crossed):
+        return {"error": "invalid",
+                "detail": "a crossing clip carries crossfades -- split it in the GUI"}
+
+    # envelope/groove markers only show in the raw document arrays (variable
+    # length, ProjectFile.cpp clipsToVar): an entry of 25+ fields carries one
+    try:
+        proj, meta = _lynx().project_read_full(max_pages=SUMMARY_PAGES)
+    except Exception as exc:
+        return _fail(exc)
+    _fence.observe_snapshot(meta)
+    raw = proj.get("playlist") or []
+    if len(raw) == len(clips):
+        extended = any(isinstance(raw[i], list) and len(raw[i]) >= 25 for i, _ in crossed)
+    else:  # cannot align the two views -- be conservative
+        extended = any(isinstance(r, list) and len(r) >= 25 for r in raw)
+    if extended:
+        return {"error": "invalid",
+                "detail": "a crossing clip carries an envelope or groove -- split it in the GUI"}
+
+    edits: list[dict] = []
+    for _, c in crossed:
+        head = cut - c["start"]
+        rest = c["start"] + c["length"] - cut
+        left: dict[str, Any] = {"action": "update", "clipId": str(c.get("clipId")), "length": head}
+        right: dict[str, Any] = {
+            "action": "add", "track": c.get("track", 0), "start": cut, "length": rest,
+            "offset": int(c.get("offset", 0)) + head,
+            "fadeIn": c.get("fadeIn", 0), "fadeOut": c.get("fadeOut", 0),
+            "offsetFraction": c.get("offsetFraction", 0), "gain": c.get("gain", 1),
+            "pan": c.get("pan", 0), "pitch": c.get("pitch", 0),
+            "reversed": bool(c.get("reversed")), "stretch": c.get("stretch", 1),
+            "muted": bool(c.get("muted"))}
+        kind = c.get("kind")
+        if kind == "audio":
+            right["kind"] = "audio"
+            right["channel"] = c.get("channel", 0)
+            left["fadeIn"] = min(int(c.get("fadeIn", 0)), head)  # splitClip's clamps
+            left["fadeOut"] = 0
+            right["fadeIn"] = 0
+            right["fadeOut"] = min(int(c.get("fadeOut", 0)), rest)
+        elif kind == "automation":
+            right["kind"] = "automation"
+            right["automation"] = c.get("automation", 0)
+        else:
+            right["kind"] = "pattern"
+            right["pattern"] = c.get("pattern", 0)
+        edits += [left, right]
+    res = _write("playlist.edit", {"edits": edits})
+    if "error" in res:
+        return res
+    return _cap(dict(res, cutTick=cut, cutBar=1 + cut / bt, split=len(crossed),
+                     positionTicks=pos, bar=1 + pos / bt))
+
+
 def _stem_of(path: str) -> str:
     """Last path segment without extension; works with / and \\ separators."""
     base = re.split(r"[/\\]", path.rstrip("/\\"))[-1]

@@ -564,3 +564,143 @@ def test_group_write_error_passes_through(mock):
     mock.error("project.edit", "revision moved", "invalid")
     r = server.lynx_playlist_group(tracks=[1, 2])
     assert r["error"] == "invalid" and "moved" not in r
+
+
+# --- lynx_position & lynx_playlist_split ------------------------------------------
+
+def _split_doc(rows=(0, 1, 2, 3, 4), envelope_row=None):
+    """Five audio rows; raw playlist arrays and matching playlist.inspect clips.
+
+    Layout around the test cut at tick 100 (barTicks 96): row 0 [0,200) crosses,
+    row 1 [0,100) ends at the cut, row 2 [100,300) starts at the cut,
+    row 3 [0,1) is a 1-tick stub, row 4 [50,250) crosses."""
+    spans = {0: (0, 200, 0), 1: (0, 100, 0), 2: (100, 200, 7), 3: (0, 1, 0), 4: (50, 200, 0)}
+    raw, clips = [], []
+    for i, r in enumerate(rows):
+        start, length, off = spans[r]
+        entry = [0, r, start, length, off, 1, r]
+        if envelope_row == r:
+            entry += [0] * 19  # >= 25 fields: clipsToVar carries an envelope/groove marker
+        raw.append(entry)
+        clips.append({"index": i, "clipId": f"c{i}", "kind": "audio", "pattern": 0,
+                      "channel": r, "automation": -1, "track": r, "start": start,
+                      "length": length, "offset": off, "offsetFraction": 0, "fadeIn": 0,
+                      "fadeOut": 8 if r in (0, 4) else 0, "gain": 1, "pan": 0.1,
+                      "muted": False, "pitch": 0, "reversed": False, "stretch": 1,
+                      "crossfadeIn": 0, "crossfadeOut": 0})
+    doc = json.loads(_group_doc())
+    doc["playlist"] = raw
+    return doc, clips
+
+
+def _split_setup(mock, doc, clips, playing=False, pos=100, inspect_error=None):
+    bar_ticks = 96
+    mock.respond("status", {"projectId": "proj-1", "controlEpoch": "epoch-1",
+                            "revision": 7, "positionTicks": pos, "barTicks": bar_ticks,
+                            "playing": playing})
+    if inspect_error:
+        mock.error("playlist.inspect", "nope", inspect_error)
+
+    def inspect(args):
+        lo, hi = int(args.get("offset", 0)), int(args.get("offset", 0)) + int(args.get("limit", 512))
+        return {"clips": clips[lo:hi], "totalClips": len(clips), "tracks": [],
+                "projectId": "proj-1", "controlEpoch": "epoch-1", "revision": 7}
+
+    mock.respond("playlist.inspect", inspect)
+    mock.respond("project.read", make_read_pages(json.dumps(doc).encode(), page_size=64))
+    mock.respond("playlist.edit", lambda a: {"changed": True,
+                                            "createdClipIds": [f"new{i}" for i in range(len(a["edits"]) // 2)],
+                                            "updated": len(a["edits"]) // 2,
+                                            "projectId": "proj-1", "controlEpoch": "epoch-1",
+                                            "revision": 8})
+
+
+def test_position_reports_ticks_and_bar(mock):
+    mock.respond("status", {"projectId": "proj-1", "controlEpoch": "epoch-1",
+                            "revision": 7, "positionTicks": 384, "barTicks": 96})
+    r = server.lynx_position()
+    assert r["positionTicks"] == 384 and r["bar"] == 5.0
+    assert r["revision"] == 7  # fence filled -> a write may follow
+
+
+def test_position_error_passthrough(mock):
+    mock.error("status", "not running", "not_running")
+    assert server.lynx_position()["error"] == "not_running"
+
+
+def test_split_cuts_every_crossing_clip(mock):
+    doc, clips = _split_doc()
+    _split_setup(mock, doc, clips)
+    r = server.lynx_playlist_split()
+    assert r["changed"] is True and r["split"] == 2 and r["cutTick"] == 100
+    assert r["cutBar"] == 1 + 100 / 96
+    edits = _last(mock, "playlist.edit")["edits"]
+    assert len(edits) == 4
+    lefts = [e for e in edits if e["action"] == "update"]
+    rights = [e for e in edits if e["action"] == "add"]
+    assert sorted(e["clipId"] for e in lefts) == ["c0", "c4"]
+    for l, head in zip(lefts, (100, 50)):        # heads: cut - start
+        assert l["length"] == head and l["fadeOut"] == 0 and l["fadeIn"] == 0
+    for rt, (k, head) in zip(rights, ((0, 100), (4, 50))):
+        assert (rt["start"], rt["length"]) == (100, 200 - head)
+        assert rt["offset"] == head and rt["channel"] == k
+        assert rt["fadeIn"] == 0 and rt["fadeOut"] == 8      # splitClip: right keeps fade-out
+        assert rt["kind"] == "audio" and rt["pan"] == 0.1 and rt["track"] == k
+    assert r["createdClipIds"] == ["new0", "new1"] and r["revision"] == 8
+
+
+def test_split_explicit_tick_and_bar(mock):
+    doc, clips = _split_doc()
+    _split_setup(mock, doc, clips)
+    r = server.lynx_playlist_split(tick=120)     # int = ticks
+    assert r["cutTick"] == 120
+    r = server.lynx_playlist_split(tick=2.25)    # float = bar 2.25 -> tick 96 + 24
+    assert r["cutTick"] == 120 and r["positionTicks"] == 100
+
+
+def test_split_only_touching_clips_is_noop(mock):
+    doc, clips = _split_doc(rows=(1, 2, 3))      # ends at / starts at / 1-tick stub
+    _split_setup(mock, doc, clips)
+    r = server.lynx_playlist_split()
+    assert r["changed"] is False and r["split"] == 0
+    assert not [q for q in mock.requests if q["op"] == "playlist.edit"]
+
+
+def test_split_busy_before_any_write(mock):
+    doc, clips = _split_doc()
+    _split_setup(mock, doc, clips, playing=True)
+    assert server.lynx_playlist_split()["error"] == "busy"
+    assert not [q for q in mock.requests if q["op"] == "playlist.edit"]
+
+
+def test_split_crossfade_and_envelope_guards(mock):
+    doc, clips = _split_doc()
+    clips[0]["crossfadeIn"] = 5
+    _split_setup(mock, doc, clips)
+    assert "crossfade" in server.lynx_playlist_split()["detail"]
+    clips[0]["crossfadeIn"] = 0
+    doc, clips = _split_doc(envelope_row=4)      # raw entry 25+ fields
+    _split_setup(mock, doc, clips)
+    assert "envelope" in server.lynx_playlist_split()["detail"]
+    assert not [q for q in mock.requests if q["op"] == "playlist.edit"]
+
+
+def test_split_invalid_args_and_read_errors(mock):
+    assert server.lynx_playlist_split(tick="5")["error"] == "invalid"  # type: ignore[arg-type]
+    assert server.lynx_playlist_split(tick=-1)["error"] == "invalid"
+    doc, clips = _split_doc()
+    _split_setup(mock, doc, clips)
+    mock.error("status", "gone", "not_running")
+    assert server.lynx_playlist_split()["error"] == "not_running"
+    mock.respond("status", {"projectId": "proj-1", "controlEpoch": "epoch-1",
+                            "revision": 7, "positionTicks": 100, "barTicks": 96})
+    mock.error("playlist.inspect", "no playlist", "unsupported")
+    assert server.lynx_playlist_split()["error"] == "unsupported"
+
+
+def test_split_write_error_passes_through(mock):
+    doc, clips = _split_doc()
+    _split_setup(mock, doc, clips)
+    mock.error("playlist.edit", "row locked", "invalid")
+    r = server.lynx_playlist_split()
+    assert r["error"] == "invalid" and "createdClipIds" not in r

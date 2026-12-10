@@ -57,7 +57,7 @@ token.
 7. **Replies are capped** at roughly 200 KiB. A large answer comes back as
    `{"truncated": true, ...}` -- then read to disk (`lynx_snapshot`) or paginate.
 
-## Tool map (29 tools)
+## Tool map (31 tools)
 
 ### Observe -- no side effects
 
@@ -65,6 +65,7 @@ token.
 |---|---|
 | `lynx_describe()` | Ops, capabilities and limits of this build -- the authoritative answer whenever another tool says `unsupported op`. Also answers with a friendly `not_running` when LYNX is closed. |
 | `lynx_status()` | Identity, revision, tempo, meter, transport, position, counts. Cheapest way to refresh the fence. |
+| `lynx_position()` | The edit cursor: `positionTicks` plus `bar` (bar 1.1 = tick 0) -- the anchor for `lynx_playlist_split()`. A status read, so it also refreshes the fence. |
 | `lynx_session()` | Bounded overview: project name/path, channels, mixer, patterns, playlist clips, transport, `canUndo`/`canRedo`. Far cheaper than a full read; the entries supply the index values for the `.set` tools. |
 | `lynx_changes(from_revision?, limit?)` | Polling feed of revision changes, max 128. No push subscription. `gap: true` means changes fell out of the buffer -- the fence is marked stale, do a full read. Without `from_revision` a known state is required (`stale_fence` otherwise). |
 | `lynx_device_state()` | `deviceStateHash` over channel/mixer/nested device state. Vendor GUIs can change opaque state **without** a revision bump, so check it besides the revision. Requires stopped playback/recording. |
@@ -96,6 +97,7 @@ token.
 | `lynx_effect_remove(mixer_index, effect_index)` | Removes one effect from the chain of a mixer track; both indices from `lynx_session`. |
 | `lynx_plugin_parameters(target, parameters)` | Sets device parameters, **1-64 per call**. `target` exactly as `lynx_plugin_inspect` returned it. `parameters` = `[{index, value, expectedValue?}]` with `value` **normalised 0..1**; `expectedValue` (from `plugin.inspect`) guards against stale vendor values. Native instruments are excluded -- hosted devices and mixer effects only. `changed` in the reply = number of parameters set. |
 | `lynx_playlist_edit(edits)` | Edits the arrangement, **1-128 edits**. Each edit carries an `action`: `add` (kind `pattern` \| `audio` \| `automation`, plus `pattern`/`channel`/`automation` with `track`/`start`, optional `length`, `offset`, `offsetFraction`, `gain`, `pan`, `muted`, `fadeIn`, `fadeOut`, `reversed`, `pitch`, `stretch`; a `clipId` is assigned), `update` (`clipId` + fields), `duplicate` (`clipId`), `remove` (`clipId`). Content-locked rows need `lynx_patch` with `lockedToContent=false` **first**, then the edit. Clip IDs come from `lynx_read scope=playlist`. |
+| `lynx_playlist_split(tick?)` | Splits **every clip the position cuts through** (start < tick < end) into a left and right half that keep all copyable fields (gain, pan, pitch, stretch, reversed, muted, offsetFraction; sample offset moves on the right half) in **one playlist.edit = one undo**. `tick`: omitted = edit cursor (like Ctrl+L in the GUI), `int` = ticks, `float` = bar (5.1 → tick 4·barTicks). Audio cuts zero the fades on the cut sides exactly like LYNX' `splitClip`. Clips that only touch the position and empty rows are untouched (reply `changed: false`). Guards answer before the write: `busy` (transport running), `invalid` for crossfades/envelopes/grooves on a crossing clip (playlist.edit cannot copy those -- GUI job) and for >64 crossing clips. Reply: `split`, `cutTick`, `cutBar`, `createdClipIds`, `revision`. |
 | `lynx_track_names(names?, dry_run?)` | Names the Playlist rows in **one atomic project.edit = one undo**. A row has its own patchable name field (`playlistTracks`); while it is empty the linked mixer track's name shows through -- the tool sets **both**, no research needed. Without `names`: each row takes the first audio clip's file name (extension stripped) or the first pattern clip's pattern name; with `names`: entry *i* renames row *i*, `null` leaves it. Rows beyond the last real row appear in `skipped`. The read-before-write happens inside; `dry_run=true` returns the plan without writing. Reply: `applied[]`, `skipped[]`, `revision`. |
 | `lynx_playlist_group(tracks?, name?, ungroup?)` | Folder + mixer bus in **one atomic project.edit = one undo**, exactly LYNX' own group layout. `tracks=[rows]` inserts a header row at the lowest selected row, links it to the **first free mixer insert** (renamed `name`, default "Group") and marks the children (`playlistTrackGroups [row,1,0]`); their clips and row names travel along, and their strips go `toMaster=false` with first send `[bus, 1.0]` (post-fader). `ungroup=<header row>` removes that folder -- header gone, children back to the Master. Exactly one of `tracks`/`ungroup`. Guards answer before the write: unknown row, row already grouped, selection cutting a folder in half, `playlistTrackNest` present, child already on another bus, no free insert (`no_free_insert`), playback running (`busy`). Reply: `header`, `bus`, `folder`, `moved[{from,to}]`, `revision`. |
 
@@ -238,6 +240,18 @@ their strips feeding the bus post-fader. `lynx_playlist_group(ungroup=2)`
 reverses it. Check first with `lynx_read(scope="playlist")` if the selection
 might touch an existing folder -- the tool refuses rather than halving one.
 Afterwards the user needs Ctrl+S like after every other edit.
+
+## Recipe 9 -- split every track at the edit cursor
+
+    lynx_position()                                 # where is the cursor?
+    lynx_playlist_split()                           # cut all crossing clips there
+
+One undo step for the whole arrangement cut -- the tool reads the cursor and the
+clips itself. For a fixed point pass `tick` (integer = ticks, float = bar:
+`tick=5.0` cuts at the start of bar 5). If a clip only *touches* the position it
+stays whole (`changed: false` when nothing crosses). Clips carrying crossfades,
+envelopes or grooves cannot be copied field-perfect through the protocol: the
+tool refuses and that one clip gets split in the GUI by hand.
 
 ## Troubleshooting
 
