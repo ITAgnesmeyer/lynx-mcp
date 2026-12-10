@@ -77,7 +77,7 @@ Module:
    mit Stable-IDs/Referenzpfaden für Folgereads (`/patterns/3/notes/…`), plus Byte-Hash.
 4. **`server.py`** — MCP-Werkzeugfläche (Abschnitt 3), Fehler-Mapping auf lesbare Texte.
 
-## 3. Tool-Oberfläche (v1, as-built M1–M5 + Export + Projektdateien)
+## 3. Tool-Oberfläche (v1, as-built M1–M5 + Export + Projektdateien + Demo-Modus)
 
 Alle 29 Ops des verifizierten Builds sind abgedeckt; Fence-Felder werden
 **serverseitig** aus dem letzten Read gesetzt (kein Modell-Argument).
@@ -85,7 +85,11 @@ Zwei Tools arbeiten lokal an Dateien statt am Protokoll: `lynx_export` — die
 sicher verkettete Headless-Schiene `project.read` → natives `.lynx` →
 `LYNX.exe --export` (der Export-Zweig verlässt LYNX' `initialise`, bevor der
 RC-Listener startet) — und `lynx_project_create`, das neue `.lynx`-Dateien
-schreibt, weil das Protokoll weder `project.new` noch Asset-Import kennt:
+schreibt, weil das Protokoll weder `project.new` noch Asset-Import kennt.
+Mit LYNX im `--demo`-Modus (Entwickler-Automatisierung, Doku `DEMO_MODE.md`)
+kommen vier Extra-Ops hinzu (58 gesamt) — abgedeckt als `lynx_save`,
+`lynx_project_open`, `lynx_mixer_route` und der Live-Zweig von `lynx_export`;
+ohne `--demo` antworten diese Tools mit `demo_mode`.
 
 | Tool | Wrapper um | Bemerkung |
 |---|---|---|
@@ -115,8 +119,11 @@ schreibt, weil das Protokoll weder `project.new` noch Asset-Import kennt:
 | `lynx_playlist_group` | `project.read` + `project.edit` | Gruppe/Ordner in einem Call: Kopfzeile auf das erste freie Insert (Bus, heißt wie der Ordner), Kinder mit `toMaster:false` + `sends[[bus,1.0]]` post-fader, Clips und Namen wandern mit; `ungroup=Kopfzeile` zurück auf Master; alle Guard-Fragen (schon gruppiert, Ordner-Halbierung, `playlistTrackNest`, fremdes Routing, kein freies Insert, Transport läuft) vor dem Write; 1 Undo |
 | `lynx_transport` | `transport.play/stop` | stop geht auch bei stale Fence |
 | `lynx_history` | `history.undo/redo` | `expectedDeviceStateHash?` als Guard |
-| `lynx_export` | `project.read` + `LYNX.exe --export` | kein Op; wav/flac/ogg/mp3/aif/m4a; Env `LYNX_EXE`; stummer Render = Fehler mit Grund; Timeout ⇒ `uncertain`; `start_ticks`/`end_ticks` schneiden den Bereich im Snapshot (Selection headless); `out_dir`/`filename` als Parameter statt festgeschriebener Pfade |
+| `lynx_export` | `project.read` + `LYNX.exe --export` / `file.export` (live) | wav/flac/ogg/mp3/aif/m4a; Env `LYNX_EXE`; stummer Render = Fehler mit Grund; Timeout ⇒ `uncertain`; `start_ticks`/`end_ticks` schneiden den Bereich im Snapshot (Selection headless); `out_dir`/`filename` als Parameter statt festgeschriebener Pfade; mit `--demo` ohne Bereich/SR rendert `file.export` in der laufenden Instanz (Antwort `path: "live"`, `peakDb`; LYNX' 5-s-Watchdog wird über das Datei-Wachstum abgewartet) |
 | `lynx_project_create` | — (Datei-Arbeit, lynx-json/1) | kein Op; neues nativer `.lynx`: leer oder ein `audioClip`-Channel + Audio-Playlist-Track pro Datei (Länge aus WAV/AIFF/FLAC-Header bei Projekt-Tempo, PPQ 960); Samples werden per Absolutpfad gestreamt, **nicht kopiert**; LYNX öffnet handgeschriebene Projekte und repariert die Clips beim Laden (`audioclips::repairChannels`); `exists`-Schutz außer `overwrite`; Öffnen per Testhost `start --project` |
+| `lynx_save` | `file.save` (Demo) | Speichern ohne Dialog: ohne `path` die eigene Datei (Untitled braucht `path`), mit `path` Save-as (absolut, `.lynx`; bestehende andere Datei braucht `overwrite`); `new_version` = Speichere neue Version, schließt `path` aus; nur Persistenz — Revision/Undo bleiben unberührt |
+| `lynx_project_open` | `ui.open` (Demo) | Projekt/Import öffnen (`.lynx/.flp/.als/.flm/.dawproject/.band/.blx`); verweigert bei ungespeicherten Änderungen (`unsaved_changes`, außer `discard_unsaved`); Fence wird nach dem Laden neu eingelesen; langer Load nach Watchdog-Timeout wird gepollt, nie wiederholt gesendet |
+| `lynx_mixer_route` | `mixer.route` (Demo) | Routing zwischen Mixer-Indices (0 = Master) in 1 Undo: `kind` route/routeOnly/sidechain/sidechainOnly, `level` 0..1.25 linear; Bereichs-Check gegen `session.inspect`, Sidechain-Ziel ≠ Master vor dem Call |
 
 Live-verifizierte Protokoll-Details (Probing Nov 2026, Build 0.1.31.1; Ritt
 Dez 2026, Build 0.1.33):
@@ -166,6 +173,7 @@ Plugin-States (Allowlist).*
 | M6 | Härtung & Doku | Tool-Beschreibungen mit Protocol-Regeln; Logs anonymisiert; Config-Doku; Optional: Upstream-PR als `examples/mcp_server.py` | ✅ Beschreibung/Doku/Härtung (inkl. private-DACL-Prüfung) fertig; nur optionale Upstream-PR steht aus |
 | M7 | `lynx_project_create` — neue native `.lynx`-Dateien (lynx-json/1), leer oder mit Audio-Tracks aus WAV/AIFF/FLAC | geschriebene Datei öffnet in LYNX mit einem Track pro Datei (Channels, Mixer-Inserts, Clip-Längen); ohne Verbindung lauffähig | ✅ live verifiziert (Dez 2026: 11-Stem-Projekt, `lynx_session` zeigt Channels/Clips; Tests grün) |
 | M8 | Kompositions-Tools: `lynx_track_names`, `lynx_playlist_group`, `lynx_position`, `lynx_playlist_split` — Mehrschritt-Choreographien als je **ein** MCP-Call mit internem Read-before-write | Namen/Gruppe/Split landen in genau **einem** Undo; Split entspricht `Song::splitClip` (Offsets, Fade-Reset an der Schnittkante); Guards (`busy`, Crossfade/Envelope/Groove, Kantenberührung) antworten vor dem Write | ✅ live verifiziert (Dez 2026: Split aller 11 Clips → 22, Session-Neustart inklusive; Version 0.2.0) |
+| M9 | Demo-Modus-Tools: `lynx_save`, `lynx_project_open`, `lynx_mixer_route` + Live-Zweig in `lynx_export` (`file.export`), Testhost `--demo` | Save/Open/Route und Live-Render als einzelne Calls gegen die laufende Instanz; ohne `--demo` sauber `demo_mode`; Guards (`unsaved_changes`, `exists`, Bereich/Kind) vor dem Call; 5-s-Watchdog überbracht statt wiederholt | ✅ live verifiziert (Dez 2026, Build 0.1.34: Save/Open/Routing/Sidechain-Undo, Live-WAV 159 MB im 9-Sekunden-Fenster; Version 0.3.0) |
 
 Geschätzter Aufwand: M0–M2 ≈ 0,5 Tage, M3 ≈ 0,5 Tage, M4–M5 ≈ 1–1,5 Tage (Testarbeit mit
 laufendem LYNX), M6 ≈ 0,5 Tage, M7 ≈ 0,5 Tage (Format-Analyse + Header-Parser).

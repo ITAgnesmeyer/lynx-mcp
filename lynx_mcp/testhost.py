@@ -9,7 +9,7 @@ For testing only; it is not a product hint on how to enable Remote Control in
 LYNX (Settings -> General -> Remote control).
 
 Usage:
-    python -m lynx_mcp.testhost start [--exe PATH] [--project FILE]
+    python -m lynx_mcp.testhost start [--exe PATH] [--project FILE] [--demo]
                                       [--no-wait] [--timeout SEC]
     python -m lynx_mcp.testhost stop  [--force] [--timeout SEC]
     python -m lynx_mcp.testhost status
@@ -17,6 +17,10 @@ Usage:
 Env: LYNX_EXE                 path to LYNX.exe (without it, the usual install
                                locations are searched, see _candidate_exes)
      LYNX_CONTROL_DISCOVERY   discovery file (default %APPDATA%\\LYNX\\control)
+
+--demo starts LYNX in its developer automation mode (docs/DEMO_MODE.md in the
+LYNX source): Remote Control additionally offers the ui.*/file.*/session.*
+view operations (api.describe lists them). Never a normal user start.
 """
 
 from __future__ import annotations
@@ -152,8 +156,13 @@ def cmd_start(args: argparse.Namespace) -> int:
 
     env = dict(os.environ, LYNX_CONTROL_ENABLED="1")
     argv = [str(exe)]
+    # LYNX only opens a project file when it is the FIRST argument
+    # (safety::startupFileArgument), so the file comes before --demo.
+    demo = bool(getattr(args, "demo", False))
     if args.project_file:
         argv.append(str(args.project_file))
+    if demo:
+        argv.append("--demo")
     _data_dir().mkdir(parents=True, exist_ok=True)
     with _log_file().open("ab") as log:
         flags = 0
@@ -167,9 +176,9 @@ def cmd_start(args: argparse.Namespace) -> int:
             stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             creationflags=flags, **kwargs,
         )
-    _write_state({"pid": proc.pid, "exe": str(exe), "started": time.time()})
+    _write_state({"pid": proc.pid, "exe": str(exe), "started": time.time(), "demo": demo})
     print(f"LYNX started (PID {proc.pid}), Remote Control forced via "
-          f"LYNX_CONTROL_ENABLED=1. Log: {_log_file()}")
+          f"LYNX_CONTROL_ENABLED=1{' + demo mode' if demo else ''}. Log: {_log_file()}")
     if args.no_wait:
         return 0
     info = _wait_ready(args.timeout, expect_pid=proc.pid)
@@ -258,6 +267,9 @@ def main(argv: list[str] | None = None) -> int:
                               "of the install locations)")
     p_start.add_argument("--project", "--projekt", dest="project_file", metavar="FILE",
                          help="open this project file at startup (best effort)")
+    p_start.add_argument("--demo", action="store_true",
+                         help="start LYNX in developer automation mode (--demo: extra "
+                              "ui.*/file.save/file.export/... view operations)")
     p_start.add_argument("--no-wait", action="store_true",
                          help="do not wait for the discovery file")
     p_start.add_argument("--timeout", type=float, default=30.0,

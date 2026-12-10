@@ -57,7 +57,7 @@ token.
 7. **Replies are capped** at roughly 200 KiB. A large answer comes back as
    `{"truncated": true, ...}` -- then read to disk (`lynx_snapshot`) or paginate.
 
-## Tool map (31 tools)
+## Tool map (34 tools)
 
 ### Observe -- no side effects
 
@@ -107,13 +107,25 @@ token.
 |---|---|
 | `lynx_transport(action)` | `play` \| `stop` (anything else = `invalid`). `play` uses the current song/pattern mode. `stop` also works with a stale fence and aborts recording. |
 | `lynx_history(action, expected_device_state_hash?)` | `undo` \| `redo`, native only -- no selective per-client reverting. Requires ownership of the topmost step; foreign UI steps belong to the user, so check `canUndo`/`canRedo` in `lynx_session` first. `expectedDeviceStateHash` (from `lynx_device_state`) guards against restoring after unrelated opaque device changes. |
-| `lynx_export(format="wav", sample_rate?, timeout_s=120, start_ticks?, end_ticks?, out_dir?, filename?)` | Renders offline: full read -> native `.lynx` in the work folder -> a **separate windowless** `LYNX.exe --export` process. The running instance is untouched (its export branch leaves LYNX before the listener starts); only the read needs stopped playback. Formats `wav`/`flac`/`aif` at 24 bit, `mp3` at 320 kbit/s, `m4a` as AAC 192 kbit/s, plus `ogg`. `sample_rate` (8000..384000) applies to wav only. `start_ticks`/`end_ticks` are **PPQ 960** (one 4/4 bar = 3840) and cut the snapshot (playlist clips, arrangements, automation points, without edge interpolation) -- the instance and its selection stay as they were; without `end_ticks` it renders to the end of the song. An empty range answers `empty_range` without starting a process. Timeout answers `timeout` with `uncertain: true`. A silent render counts as an error (`silent: true`) although the file exists. `out_dir` (absolute, `~` allowed) receives the audio only; work files and the render report stay in the work folder. `filename` must be a plain stem without path or extension (max 96 characters). LYNX.exe comes from env `LYNX_EXE`, otherwise the installation search -- missing: `no_exe`. |
+| `lynx_export(format="wav", sample_rate?, timeout_s=120, start_ticks?, end_ticks?, out_dir?, filename?)` | Renders offline: full read -> native `.lynx` in the work folder -> a **separate windowless** `LYNX.exe --export` process. With `--demo` and no range/`sample_rate` override it instead renders **live** in the running instance (`file.export`, reply `path: "live"`, `peakDb` in the answer; the 5 s watchdog is awaited by watching the output file). The running instance stays untouched in the offline chain (its export branch leaves LYNX before the listener starts); either way only the read needs stopped playback. Formats `wav`/`flac`/`aif` at 24 bit, `mp3` at 320 kbit/s, `m4a` as AAC 192 kbit/s, plus `ogg`. `sample_rate` (8000..384000) applies to wav only. `start_ticks`/`end_ticks` are **PPQ 960** (one 4/4 bar = 3840) and cut the snapshot (playlist clips, arrangements, automation points, without edge interpolation) -- the instance and its selection stay as they were; without `end_ticks` it renders to the end of the song. An empty range answers `empty_range` without starting a process. Timeout answers `timeout` with `uncertain: true`. A silent render counts as an error (`silent: true`) although the file exists. `out_dir` (absolute, `~` allowed) receives the audio only; work files and the render report stay in the work folder. `filename` must be a plain stem without path or extension (max 96 characters). LYNX.exe comes from env `LYNX_EXE`, otherwise the installation search -- missing: `no_exe`. |
 
 ### Files (no op, no connection)
 
 | Tool | Contract |
 |---|---|
 | `lynx_project_create(out_dir?, filename?, audio_files?, bpm=120, beats_per_bar=4, overwrite=false)` | Writes a **new native `.lynx` file** (lynx-json/1) -- the protocol has no `project.new` and no asset import, but LYNX opens hand-written projects and repairs their audio clips on load. Without `audio_files` an empty project; otherwise one `audioClip` channel + one audio playlist track per file, clip at tick 0 with the length measured from the file header (`wav`/`aif(f)`/`flac` measurable, mp3/ogg/... answer `invalid`). The files are **streamed in place, never copied** -- they must stay where they are. `out_dir` (absolute, `~` allowed) defaults to the work folder, `filename` is a plain stem -> `<file>.lynx`; an existing file answers `exists` unless `overwrite=true` (it replaces the whole project, never edits in place). Nothing launches -- to open it, LYNX restarts with the file (the testhost CLI has `--project`). Reply: `file`, `project`, `tracks`, `bpm`, `clips[]`. |
+
+### Demo mode -- only when LYNX runs with `--demo`
+
+Developer automation mode (LYNX docs `DEMO_MODE.md`): the API gains view,
+file and routing ops. `lynx_describe()` lists them when present; without
+`--demo` the tools below answer `demo_mode`.
+
+| Tool | Contract |
+|---|---|
+| `lynx_save(path?, new_version=false, overwrite=false)` | Saves the project through `file.save` -- no dialog, no Ctrl+S. Without `path` it writes the project's own file (untitled: `path` required); with `path` it is a Save-as (absolute `.lynx`; an existing other file needs `overwrite=true`). `new_version` = File > Save new version. Persists, changes nothing: revision/undo untouched; `modified: false` in the reply confirms the disk matches. |
+| `lynx_project_open(path, discard_unsaved=false, timeout_s=120)` | Opens a project through `ui.open` (`.lynx` and the import formats `.flp`/`.als`/`.flm`/`.dawproject`/`.band`/`.blx`). LYNX never asks the open project, so the tool **refuses while changes are unsaved** (`unsaved_changes`) unless `discard_unsaved=true`. The fence is refreshed from the opened project; a long load that outlives LYNX's 5 s watchdog is awaited, not re-sent. |
+| `lynx_mixer_route(from_index, to_index, kind="route", level?)` | Routes one Mixer strip to another in **one undo step** (`mixer.route`): `route`/`routeOnly`/`sidechain`/`sidechainOnly`, 0 = Master (sidechains need an insert as target), `level` 0..1.25 linear for the route kinds. Loop routes are refused by LYNX. Reply carries the from track's sends. |
 
 ## Error vocabulary
 
@@ -128,6 +140,7 @@ Tools answer with plain JSON and treat an `"error"` key as the failure signal.
 | `no_snapshot` | A full read is missing for this call. | `lynx_read scope=summary` or `lynx_snapshot`, then retry. |
 | `invalid` | Argument rejected locally, nothing was transmitted. | Fix the argument -- `detail` names the limit -- then repeat. |
 | `unsupported` | This build lacks the op. | `lynx_describe()`; fall back to `lynx_patch`. |
+| `demo_mode` | The op needs LYNX's `--demo` automation mode (save/open/route tools, live export). | Ask for a demo-mode start (`testhost start --demo`) or fall back: the user's Ctrl+S, File > Open, or the offline export chain. |
 | `busy` | LYNX is busy (playback or recording). | `lynx_transport action=stop`, or wait. |
 | `protocol` | Wire or framing fault. | Re-read; if it persists, stop and report to the user. |
 | `truncated: true` | Reply exceeded the size cap. | `lynx_snapshot` to disk, or paginate with `offset`/`limit`. |
@@ -239,7 +252,7 @@ UI: header row 2 on a free bus insert, rows 3-5 (the old 2-4) nested beneath it,
 their strips feeding the bus post-fader. `lynx_playlist_group(ungroup=2)`
 reverses it. Check first with `lynx_read(scope="playlist")` if the selection
 might touch an existing folder -- the tool refuses rather than halving one.
-Afterwards the user needs Ctrl+S like after every other edit.
+Afterwards save with `lynx_save()` (demo mode) or let the user press Ctrl+S.
 
 ## Recipe 9 -- split every track at the edit cursor
 
@@ -252,6 +265,20 @@ clips itself. For a fixed point pass `tick` (integer = ticks, float = bar:
 stays whole (`changed: false` when nothing crosses). Clips carrying crossfades,
 envelopes or grooves cannot be copied field-perfect through the protocol: the
 tool refuses and that one clip gets split in the GUI by hand.
+
+## Recipe 10 -- finish the job by saving (demo mode)
+
+    lynx_status()                                   # modified? revision?
+    server ... lynx_save()                          # modified: false now
+
+With LYNX started via `testhost start --demo`, `lynx_save()` ends the
+"please press Ctrl+S" tail of every edit recipe -- it writes the project's own
+file through `file.save`. It only persists: nothing in the reply changes the
+revision or undo history. An untitled project needs a `path` (Save as). Before
+switching projects use `lynx_project_open()` -- it refuses to discard unsaved
+changes. Without `--demo` these answers are `demo_mode`: fall back to the
+user's Ctrl+S, or let `lynx_project_create()`/the offline chain do the file
+work locally.
 
 ## Troubleshooting
 
@@ -267,7 +294,9 @@ tool refuses and that one clip gets split in the GUI by hand.
 ## Limits and what this server will not do
 
 - It never starts, restarts or terminates LYNX. Only `lynx_transport` touches
-  playback, and `lynx_export` spawns a separate headless render process.
+  playback, and `lynx_export` spawns a separate headless render process (in
+  demo mode it renders inside the running instance instead, no extra process).
+  Demo mode adds file save/open and mixer routing -- never project deletion.
 - No write leaves without a fresh fence; nothing is ever auto-repeated after an
   `uncertain` result.
 - `lynx_patch` cannot address assets, paths or plugin state -- deliberate, those
@@ -282,9 +311,12 @@ For automated runs the package ships a helper that launches and stops an instanc
 and records the process, so it can only ever terminate its own:
 
 ```
-python -m lynx_mcp.testhost start [--exe PATH] [--project FILE]
+python -m lynx_mcp.testhost start [--exe PATH] [--project FILE] [--demo]
 python -m lynx_mcp.testhost status
 python -m lynx_mcp.testhost stop [--force]
 ```
 
 `--project` is optional and overrides any auto-detected demo project.
+`--demo` starts LYNX in developer automation mode (`LYNX.exe --demo`): the
+API gains `file.save`/`ui.open`/`file.export`/`mixer.route` and the tools
+`lynx_save`, `lynx_project_open`, `lynx_mixer_route` and the live export path.

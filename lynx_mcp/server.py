@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,12 @@ def _fail(exc: Exception) -> dict[str, Any]:
         elif exc.code == "busy":
             detail = (f"{exc}. LYNX is busy (playback/recording?) -- "
                       "use lynx_transport action=stop or wait.")
+        elif "unsupported operation" in str(exc).lower():
+            return {"error": "demo_mode",
+                    "detail": f"{exc} -- this build runs without demo mode; "
+                              "start it with: .venv\\Scripts\\python.exe "
+                              "-m lynx_mcp.testhost start --demo (see "
+                              "docs/DEMO_MODE.md in the LYNX source)"}
         else:
             detail = str(exc)
         return {"error": exc.code, "detail": detail, "uncertain": exc.uncertain}
@@ -627,6 +634,203 @@ def lynx_playlist_split(
                      positionTicks=pos, bar=1 + pos / bt))
 
 
+# --- Project files and routing (LYNX demo mode, needs --demo) ------------------
+
+def _demo_call(op: str, args: dict, timeout_s: float | None = None) -> Any:
+    """Call a demo-mode op: no fence fields (DemoMode does not read them),
+    but the replies carry the identity, so the fence is observed as always.
+    timeout_s bumps the socket timeout for one slow op (open, render)."""
+    cl = _lynx()
+    old = cl.timeout
+    if timeout_s is not None:
+        cl.timeout = max(old, float(timeout_s))
+    try:
+        result = cl.request(op, _clean(**args))
+        _fence.observe(project_id=result.get("projectId"),
+                       control_epoch=result.get("controlEpoch"),
+                       revision=result.get("revision"))
+        return _cap(result)
+    except Exception as exc:
+        return _fail(exc)
+    finally:
+        cl.timeout = old
+
+
+def _abs_project_path(path: str, suffixes: tuple[str, ...]) -> Path:
+    """Absolute existing file with one of the suffixes; ValueError else."""
+    p = Path(str(path)).expanduser()
+    if not p.is_absolute():
+        raise ValueError(f"path must be absolute: {path}")
+    if p.suffix.lower() not in suffixes:
+        raise ValueError(f"not a file LYNX opens: {p.name} "
+                         f"({'|'.join(suffixes)})")
+    return p
+
+
+def _await_file(p: Path, timeout_s: float) -> bool:
+    """True if the file appears and stops growing (LYNX's 5 s watchdog cut
+    the answer off while the op itself kept running in the app)."""
+    end = time.monotonic() + max(5.0, float(timeout_s))
+    last, stable = -1, 0
+    while time.monotonic() < end:
+        time.sleep(0.5)
+        size = p.stat().st_size if p.exists() else -1
+        if size > 0 and size == last:
+            stable += 1
+            if stable >= 2:
+                return True
+        else:
+            stable = 0
+        last = size
+    return False
+
+
+@mcp.tool()
+def lynx_save(path: str | None = None, new_version: bool = False,
+              overwrite: bool = False) -> dict[str, Any]:
+    """Write the project to disk -- no dialog, no Ctrl+S (file.save, demo mode).
+
+    Without path: saves to the project's own file; an untitled project needs
+    a path (then it is a Save as). path = absolute .lynx file; an existing
+    file is only replaced with overwrite=true (the project's own path always
+    passes). new_version = File > Save new version (a numbered copy, the
+    open project keeps its file); excludes path. modified:false in the reply
+    means the disk now matches the session. Undo/revision are untouched --
+    this persists, it does not change. Needs LYNX started with --demo
+    (testhost start --demo), otherwise error demo_mode."""
+    if path is not None and new_version:
+        return {"error": "invalid",
+                "detail": "path (Save as) and new_version exclude each other"}
+    if path is not None:
+        try:
+            p = _abs_project_path(path, (".lynx",))
+        except ValueError as exc:
+            return {"error": "invalid", "detail": str(exc)}
+    else:
+        p = None
+    st = _read("status")
+    if "error" in st:
+        return st
+    own = str((st.get("project") or {}).get("path") or "")
+    if p is None and not own:
+        return {"error": "invalid",
+                "detail": "the project has no file yet -- give path (Save as), "
+                          "or save it with lynx_project_create first"}
+    if p is not None and own:
+        same = os.path.normcase(str(p)) == os.path.normcase(own)
+        if p.exists() and not same and not overwrite:
+            return {"error": "exists", "file": str(p),
+                    "detail": "another project file is already there -- "
+                              "overwrite=true replaces it in one step (the "
+                              "session is saved into it, its own file stays)"}
+    args: dict[str, Any] = {}
+    if p is not None:
+        args["path"] = str(p)
+    if new_version:
+        args["newVersion"] = True
+    return _demo_call("file.save", args)
+
+
+@mcp.tool()
+def lynx_project_open(path: str, discard_unsaved: bool = False,
+                      timeout_s: int = 120) -> dict[str, Any]:
+    """Open a project file in the running LYNX (ui.open, demo mode).
+
+    The absolute path of an existing file; LYNX also imports .flp/.als/.flm/
+    .dawproject/.band here, not just .lynx. LYNX never asks the open project
+    -- unsaved changes would die silently -- so this tool refuses while
+    status says modified, unless discard_unsaved=true; save first with
+    lynx_save. A big project needs seconds to load (timeout_s). The fence
+    is refreshed from the opened project afterwards. Needs --demo."""
+    try:
+        p = _abs_project_path(path, (".lynx", ".flp", ".als", ".flm",
+                                     ".dawproject", ".band", ".blx"))
+    except ValueError as exc:
+        return {"error": "invalid", "detail": str(exc)}
+    if not p.is_file():
+        return {"error": "invalid", "detail": f"no such file: {p}"}
+    st = _read("status")
+    if "error" in st:
+        return st
+    if (st.get("project") or {}).get("modified") and not discard_unsaved:
+        return {"error": "unsaved_changes",
+                "detail": "the open project has unsaved changes -- save them "
+                          "with lynx_save, or pass discard_unsaved=true to "
+                          "let them go (undo does not bring them back)"}
+    r = _demo_call("ui.open", {"file": str(p)}, timeout_s=max(5, int(timeout_s)))
+    if isinstance(r, dict) and r.get("error") == "uncertain":
+        # LYNX's 5 s watchdog cut off while the open kept running -- wait for
+        # the path to arrive in the status (reads queue behind the load)
+        end = time.monotonic() + max(10, int(timeout_s))
+        settled = False
+        while time.monotonic() < end:
+            time.sleep(1.0)
+            st2 = _read("status")
+            got = str((st2.get("project") or {}).get("path") or "") if isinstance(st2, dict) else ""
+            if os.path.normcase(got) == os.path.normcase(str(p)):
+                settled = True
+                break
+        if not settled:
+            return {"error": "uncertain", "uncertain": True,
+                    "detail": "ui.open did not settle in time -- check lynx_status, "
+                              "never repeat blindly"}
+        r = {"opened": p.name}
+    if "error" in r:
+        return r
+    st2 = _read("status")  # the fence must speak the new project from now on
+    if "error" in st2:
+        return st2
+    return {"opened": r.get("opened"),
+            "project": st2.get("project"), "revision": st2.get("revision"),
+            "projectId": st2.get("projectId"),
+            "controlEpoch": st2.get("controlEpoch")}
+
+
+MIXER_ROUTE_KINDS = ("route", "routeOnly", "sidechain", "sidechainOnly")
+
+
+@mcp.tool()
+def lynx_mixer_route(from_index: int, to_index: int, kind: str = "route",
+                     level: float | None = None) -> dict[str, Any]:
+    """Route a Mixer track to another track in ONE undo step (mixer.route, demo mode).
+
+    Mixer indices: 0 = Master, 1.. = the inserts listed by lynx_session --
+    from must be an insert, to another track. Same semantics as the route
+    arrow's menu: route (a send at unity, the track keeps going to the
+    Master too), routeOnly (the send replaces its own Master signal),
+    sidechain (a level-0 send the target's compressors listen to; the
+    target must be an insert), sidechainOnly. level 0..1.25 linear applies
+    to the two route kinds only. Routes that make a loop are refused by
+    LYNX. Reads the session first (fence + range check); reply carries the
+    from track's sends. Needs --demo."""
+    if kind not in MIXER_ROUTE_KINDS:
+        return {"error": "invalid",
+                "detail": f"kind: {'|'.join(MIXER_ROUTE_KINDS)}"}
+    if not isinstance(from_index, int) or not isinstance(to_index, int):
+        return {"error": "invalid", "detail": "from_index/to_index are integers"}
+    if from_index < 1:
+        return {"error": "invalid", "detail": "from_index must be >= 1 (0 is the Master)"}
+    if to_index < 0 or to_index == from_index:
+        return {"error": "invalid",
+                "detail": "to_index must be a different track (0 = Master allowed)"}
+    if kind in ("sidechain", "sidechainOnly") and to_index == 0:
+        return {"error": "invalid",
+                "detail": "a sidechain goes to an insert, not to the Master"}
+    if level is not None and not 0.0 <= float(level) <= 1.25:
+        return {"error": "invalid", "detail": "level 0..1.25 (linear)"}
+    sess = _read("session.inspect")
+    if "error" in sess:
+        return sess
+    count = len(sess.get("mixer") or [])
+    if count and max(from_index, to_index) >= count:
+        return {"error": "invalid",
+                "detail": f"track index >= {count} -- this project has fewer "
+                          "mixer strips (lynx_session)"}
+    return _demo_call("mixer.route",
+                      {"from": from_index, "to": to_index, "kind": kind,
+                       "level": level})
+
+
 def _stem_of(path: str) -> str:
     """Last path segment without extension; works with / and \\ separators."""
     base = re.split(r"[/\\]", path.rstrip("/\\"))[-1]
@@ -1116,6 +1320,9 @@ def lynx_export(format: str = "wav", sample_rate: int | None = None,
     automation points -- without edge interpolation); the instance and its
     selection stay untouched; without end_ticks up to the end of the song.
     An empty range gives empty_range, without an export process.
+    With LYNX in demo mode (--demo) a whole-song render goes live through
+    file.export instead (reply path:"live", peakDb) -- no second process; the
+    offline chain below is the fallback for ranges and sample_rate.
     out_dir (absolute, ~ allowed) writes the audio into that folder instead of
     the default work folder -- a path the policies can reach instead of a
     hard-coded one; filename sets the name (without path/extension). Only the
@@ -1136,6 +1343,52 @@ def lynx_export(format: str = "wav", sample_rate: int | None = None,
         return {"error": "invalid",
                 "detail": "start_ticks >= 0, end_ticks > start_ticks"}
     timeout_s = max(5, min(int(timeout_s), EXPORT_TIMEOUT_MAX))
+    if start == 0 and end is None and sample_rate is None:
+        # Demo mode renders the whole song in the running instance (file.export)
+        # -- faster and truer than the offline chain; ranges/SR stay headless.
+        desc = _read("api.describe")
+        st = _read("status") if "error" not in desc else {}
+        if ("file.export" in (desc.get("operations") or [])
+                and st.get("songMode", True)
+                and not st.get("playing") and not st.get("recording")):
+            out = _dir_arg(out_dir) / ((_name_arg(filename) or
+                                        f"export-{st.get('projectId', 'live')}"
+                                        f"-r{st.get('revision', 0)}") + "." + format)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            r = _demo_call("file.export",
+                           {"format": "aiff" if format == "aif" else format,
+                            "path": str(out)}, timeout_s=timeout_s + 5)
+            live: dict[str, Any] = {"path": "live", "format": format}
+            if isinstance(r, dict) and "error" not in r:
+                live.update(ok=True, file=r.get("file"), bytes=r.get("bytes"),
+                            seconds=r.get("seconds"), peakDb=r.get("peakDb"))
+                if r.get("peakDb") is not None and float(r["peakDb"]) <= -60.0:
+                    live["silent"] = True
+                    live["hint"] = ("render below -60 dBFS: the project plays "
+                                    "nothing -- the file exists, but it is silent.")
+            elif isinstance(r, dict) and r.get("error") == "uncertain":
+                # the watchdog cut off before the render answered -- file.export
+                # itself kept running in the app: wait for the finished file
+                if _await_file(out, timeout_s):
+                    live.update(ok=True, file=str(out),
+                                bytes=out.stat().st_size,
+                                note="LYNX's 5 s watchdog cut the answer off; "
+                                     "the render finished on disk (peak not "
+                                     "measured)")
+                else:
+                    live.update(ok=False, error="uncertain", uncertain=True,
+                                file=str(out) if out.exists() else None,
+                                detail="the render did not settle within "
+                                       f"{timeout_s}s -- check the app and the "
+                                       "file, never repeat blindly")
+            elif isinstance(r, dict):
+                live.update(ok=False, error=r.get("error"),
+                            detail=r.get("detail"), uncertain=r.get("uncertain", False))
+                if r.get("error") == "TimeoutError":
+                    live["file"] = str(out) if out.is_file() else None
+                    live["detail"] += (" -- LYNX may still be rendering; do not "
+                                       "repeat blindly.")
+            return _cap(live)
     try:
         project, meta = _lynx().project_read_full(
             max_pages=2048, page_limit=65536)

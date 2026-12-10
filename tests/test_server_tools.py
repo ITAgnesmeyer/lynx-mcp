@@ -704,3 +704,211 @@ def test_split_write_error_passes_through(mock):
     mock.error("playlist.edit", "row locked", "invalid")
     r = server.lynx_playlist_split()
     assert r["error"] == "invalid" and "createdClipIds" not in r
+
+
+# --- demo mode tools: lynx_save / lynx_project_open / lynx_mixer_route -------
+
+def _own_status(mock, path="D:/projects/x.lynx", modified=False):
+    mock.respond("status", dict(TRIPLE, project={"path": path, "name": "x",
+                                                 "modified": modified}))
+
+
+def test_save_without_path_needs_a_project_file(mock):
+    # fixture status carries no project -> untitled -> refuse before file.save
+    r = server.lynx_save()
+    assert r["error"] == "invalid"
+    assert not [q for q in mock.requests if q["op"] == "file.save"]
+
+
+def test_save_plain_sends_no_arguments(mock):
+    _own_status(mock)
+    mock.respond("file.save", dict(TRIPLE, file="D:/projects/x.lynx",
+                                   name="x", modified=False, writing=False))
+    r = server.lynx_save()
+    assert r["modified"] is False and r["file"].endswith("x.lynx")
+    args = _last(mock, "file.save")
+    assert args == {}                   # no fence fields on demo ops
+    assert "expectedProjectId" not in _last(mock, "status")
+
+
+def test_save_as_validation_and_overwrite_guard(mock, tmp_path):
+    _own_status(mock)
+    assert server.lynx_save("relative/x.lynx")["error"] == "invalid"
+    assert server.lynx_save(str(tmp_path / "x.wav"))["error"] == "invalid"
+    taken = tmp_path / "neu.lynx"
+    taken.write_text("{}", encoding="utf-8")
+    mock.respond("file.save", dict(TRIPLE, file=str(taken), modified=False))
+    r = server.lynx_save(str(taken))
+    assert r["error"] == "exists"
+    r = server.lynx_save(str(taken), overwrite=True)
+    assert r.get("file") == str(taken)
+    assert _last(mock, "file.save") == {"path": str(taken)}
+
+
+def test_save_new_version_excludes_path(mock):
+    _own_status(mock)
+    r = server.lynx_save("D:/p/y.lynx", new_version=True)
+    assert r["error"] == "invalid"
+    assert mock.requests == []          # not even the status read ran
+
+
+def test_save_own_path_needs_no_overwrite(mock, tmp_path):
+    own = tmp_path / "eigen.lynx"
+    own.write_text("{}", encoding="utf-8")
+    _own_status(mock, path=str(own))
+    mock.respond("file.save", dict(TRIPLE, file=str(own), modified=False))
+    assert server.lynx_save(str(own)).get("file") == str(own)
+
+
+def test_demo_ops_map_to_demo_mode_error(mock):
+    _own_status(mock)
+    mock.error("file.save", "Unsupported operation: file.save", "invalid")
+    r = server.lynx_save()
+    assert r["error"] == "demo_mode" and "--demo" in r["detail"]
+
+
+def test_project_open_path_validation(mock, tmp_path):
+    assert server.lynx_project_open("D:/p/notes.txt")["error"] == "invalid"
+    assert server.lynx_project_open("rel.lynx")["error"] == "invalid"
+    assert server.lynx_project_open(str(tmp_path / "fehlt.lynx"))["error"] == "invalid"
+    assert mock.requests == []
+
+
+def test_project_open_refuses_unsaved_unless_told(mock, tmp_path):
+    proj = tmp_path / "ziel.lynx"
+    proj.write_text("{}", encoding="utf-8")
+    _own_status(mock, modified=True)
+    r = server.lynx_project_open(str(proj))
+    assert r["error"] == "unsaved_changes"
+    assert not [q for q in mock.requests if q["op"] == "ui.open"]
+
+
+def test_project_open_refreshes_the_fence(mock, tmp_path):
+    proj = tmp_path / "ziel.lynx"
+    proj.write_text("{}", encoding="utf-8")
+    _own_status(mock)
+    calls = {"n": 0}
+
+    def status_after_open(args):
+        calls["n"] += 1
+        if calls["n"] >= 2:             # the reload read speaks the new project
+            return dict(TRIPLE, projectId="proj-2", revision=3,
+                        project={"path": str(proj), "name": "ziel",
+                                 "modified": False})
+        return dict(TRIPLE, project={"path": "D:/projects/x.lynx",
+                                     "name": "x", "modified": False})
+    mock.respond("status", status_after_open)
+    mock.respond("ui.open", dict(TRIPLE, projectId="proj-2", revision=3,
+                                 opened="ziel.lynx"))
+    r = server.lynx_project_open(str(proj))
+    assert r["opened"] == "ziel.lynx" and r["projectId"] == "proj-2"
+    assert _last(mock, "ui.open") == {"file": str(proj)}
+    # the fence now speaks the opened project
+    assert server.lynx_tempo_set(120.0) == dict(TRIPLE)
+    args = _last(mock, "tempo.set")
+    assert args["expectedProjectId"] == "proj-2" and args["expectedRevision"] == 3
+
+
+def test_project_open_waits_out_the_watchdog(mock, tmp_path):
+    proj = tmp_path / "gross.lynx"
+    proj.write_text("{}", encoding="utf-8")
+    calls = {"n": 0}
+
+    def status(args):
+        calls["n"] += 1
+        path = str(proj) if calls["n"] >= 3 else "D:/projects/x.lynx"
+        return dict(TRIPLE, project={"path": path, "name": "x", "modified": False})
+    mock.respond("status", status)
+    mock.error("ui.open", "LYNX did not answer in time; the change may have "
+               "run. Inspect the session before retrying", "uncertain")
+    r = server.lynx_project_open(str(proj), timeout_s=10)
+    assert r["opened"] == "gross.lynx"
+
+
+def test_mixer_route_argument_guards(mock):
+    mock.respond("session.inspect", dict(TRIPLE, mixer=[{}, {}, {}]))
+    bad = [{"from_index": 1, "to_index": 0, "kind": "duck"},
+           {"from_index": 0, "to_index": 2}, {"from_index": 2, "to_index": 2},
+           {"from_index": 1, "to_index": 0, "kind": "sidechain"},
+           {"from_index": 1, "to_index": 0, "level": 1.5},
+           {"from_index": 1, "to_index": 5}]
+    for kw in bad:
+        assert server.lynx_mixer_route(**kw)["error"] == "invalid", kw
+    assert not [q for q in mock.requests if q["op"] == "mixer.route"]
+
+
+def test_mixer_route_sends_clean_arguments(mock):
+    mock.respond("session.inspect", dict(TRIPLE, mixer=[{}, {}, {}]))
+    mock.respond("mixer.route", dict(TRIPLE, revision=8,
+                                     sends=[{"to": 0, "level": 1.0}]))
+    r = server.lynx_mixer_route(2, 0, kind="routeOnly", level=0.8)
+    assert r["revision"] == 8
+    assert _last(mock, "mixer.route") == {"from": 2, "to": 0,
+                                          "kind": "routeOnly", "level": 0.8}
+
+
+# --- lynx_export live path (file.export) --------------------------------------
+
+def _live_export(mock, tmp_path, monkeypatch, peak="0.0"):
+    monkeypatch.setenv("LYNX_MCP_OUT_DIR", str(tmp_path / "out"))
+    monkeypatch.setattr(server.testhost, "_exe_path", lambda cli=None: None)
+    mock.respond("api.describe", dict(TRIPLE, operations=["status", "file.export"]))
+    mock.respond("status", dict(TRIPLE, songMode=True, playing=False,
+                                recording=False))
+    mock.respond("file.export", dict(TRIPLE, file=str(tmp_path / "out/e.wav"),
+                                     bytes=4096, seconds=6.5, peakDb=float(peak)))
+
+
+def test_export_live_when_demo_available(mock, tmp_path, monkeypatch):
+    _live_export(mock, tmp_path, monkeypatch, peak="-12.3")
+    r = server.lynx_export("wav")
+    assert r["ok"] is True and r["path"] == "live" and r["seconds"] == 6.5
+    assert _last(mock, "file.export")["format"] == "wav"
+    assert r["file"].endswith(".wav")
+    # the live render needs no snapshot and no second process
+    assert not [q for q in mock.requests if q["op"] == "project.read"]
+
+
+def test_export_live_aif_maps_to_aiff(mock, tmp_path, monkeypatch):
+    _live_export(mock, tmp_path, monkeypatch)
+    server.lynx_export("aif")
+    assert _last(mock, "file.export")["format"] == "aiff"
+
+
+def test_export_live_silent_render(mock, tmp_path, monkeypatch):
+    _live_export(mock, tmp_path, monkeypatch, peak="-80.0")
+    r = server.lynx_export("wav")
+    assert r.get("silent") is True and r["ok"] is True
+
+
+def test_export_live_watchdog_waits_for_the_file(mock, tmp_path, monkeypatch):
+    _live_export(mock, tmp_path, monkeypatch)
+    f = tmp_path / "out" / "watchdog.wav"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"RIFF" + b"\0" * 64)      # the render "finished on disk"
+    mock.error("file.export", "LYNX did not answer in time; the change may "
+               "have run. Inspect the session before retrying", "uncertain")
+    r = server.lynx_export("wav", filename="watchdog")
+    assert r["ok"] is True and r["file"] == str(f) and "watchdog" in r["note"]
+
+
+def test_export_ranges_stay_headless(mock, tmp_path, monkeypatch):
+    _live_export(mock, tmp_path, monkeypatch)
+    doc = json.dumps({"bpm": 120.0,
+                      "playlist": [[0, 0, 4000, 0, 0, 0]]}).encode()
+    mock.respond("project.read", make_read_pages(doc, page_size=64))
+    r = server.lynx_export("wav", end_ticks=5000)
+    # no fake exe -> offline chain stops at no_exe, and file.export never ran
+    assert r["error"] == "no_exe"
+    assert not [q for q in mock.requests if q["op"] == "file.export"]
+
+
+def test_export_skips_live_without_demo_ops(mock, tmp_path, monkeypatch):
+    monkeypatch.setenv("LYNX_MCP_OUT_DIR", str(tmp_path / "out"))
+    monkeypatch.setattr(server.testhost, "_exe_path", lambda cli=None: None)
+    doc = json.dumps({"bpm": 120.0}).encode()
+    mock.respond("project.read", make_read_pages(doc, page_size=64))
+    r = server.lynx_export("wav")       # fixture describe: no file.export
+    assert r["error"] == "no_exe"       # plain offline chain as before
+    assert not [q for q in mock.requests if q["op"] == "file.export"]
+

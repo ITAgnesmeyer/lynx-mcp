@@ -65,7 +65,7 @@ Env-Variablen sind optional — Defaults siehe Abschnitt Test-Host.)
 Unter [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
 liegt das Workflow-Skill (OpenCode/Claude-Code-Format) für Clients, die Skills
 unterstützen — durchgehend englisch, damit jede KI danach handeln kann: die
-Choreographie aller 31 Tools in Tabellen, ein Fehler-Vokabular, neun
+Choreographie aller 34 Tools in Tabellen, ein Fehler-Vokabular, zehn
 durchgespielte Rezepte und ein Abschnitt zur Fehlersuche. MCP-Clients ohne
 Skill-Support brauchen es nicht — die Regeln stecken auch in den
 Tool-Beschreibungen.
@@ -87,6 +87,7 @@ Zum Entwickeln und für Smoke-Tests kannst du LYNX mit aktivierter Remote Contro
 ```console
 uv run python -m lynx_mcp.testhost start        # detachter Run, Remote Control an,
                                                 # wartet auf die Discovery-Datei
+uv run python -m lynx_mcp.testhost start --demo # + Entwickler-Automatisierungsmodus
 uv run python -m lynx_mcp.testhost status        # Instanz-, exe- und Discovery-Lage
 uv run python -m lynx_mcp.testhost stop          # nur die von testhost gestartete Instanz
 ```
@@ -96,6 +97,11 @@ uv run python -m lynx_mcp.testhost stop          # nur die von testhost gestarte
   (`%LOCALAPPDATA%\Programs\LYNX`, `%ProgramFiles%\LYNX`). Bei **portabler**
   Installation (kein Standardort) genügt `setx LYNX_EXE "D:\pfad\zu\LYNX.exe"`.
   Eine Projektdatei lässt sich optional mit `--project` übergeben (`--projekt` weiterhin).
+- `--demo` startet `LYNX.exe --demo` (Entwickler-Automatisierungsmodus, LYNX-Doku
+  `DEMO_MODE.md`): Die API bekommt `file.save`, `ui.open`, `file.export` und
+  `mixer.route` — das brauchen `lynx_save`, `lynx_project_open`,
+  `lynx_mixer_route` und der Live-Export. Ohne `--demo` antworten diese Tools
+  mit `demo_mode`. `status` zeigt, ob die Instanz mit `--demo` läuft.
 - Snapshots (`lynx_snapshot`) und Export-Arbeitsdateien landen im Quellen-Checkout
   unter `out/`, sonst unter `%LOCALAPPDATA%\lynx-mcp\out` — mit Env
   `LYNX_MCP_OUT_DIR` frei wählbar; als Werkzeug des Agenten wichtiger: beide
@@ -120,10 +126,11 @@ Der Test-Host hat eine eigene CLI: `python -m lynx_mcp.testhost {start,stop,stat
 ## Tools (vollständige Remote-Control-Fläche)
 
 Alle 29 Ops des Builds `0.1.31.1` sind in 29 MCP-Tools abgebildet (live
-verifiziert, zuletzt auf Build `0.1.33`); zwei weitere arbeiten lokal an
+verifiziert, zuletzt auf Build `0.1.34`); zwei weitere arbeiten lokal an
 Dateien statt am Protokoll: `lynx_export` (Headless-Export über LYNX.exe, aus
 der API sauber ableitbar) und `lynx_project_create` (neue native `.lynx`-
-Projekte, s. unten):
+Projekte, s. unten). Drei weitere nutzen LYNX' `--demo`-Automatisierungsmodus
+(4 Extra-Ops, 58 gesamt):
 
 | Bereich | Tools |
 | --- | --- |
@@ -134,6 +141,7 @@ Projekte, s. unten):
 | Transport/Historie | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
 | Export | `lynx_export` (Audio-Render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` als Bereich, `out_dir`/`filename` als Ziel) |
 | Projektdateien | `lynx_project_create` (neue native `.lynx`: leer oder ein Audio-Track pro `wav`/`aif`/`flac`; ohne Verbindung) |
+| Demo-Modus (`--demo`) | `lynx_save` (speichern/Storage ohne Strg+S) · `lynx_project_open` (Projekt öffnen, gesichert) · `lynx_mixer_route` (Route/Sidechain zwischen Mixer-Strips) |
 
 Das Fence-Tripel (`expectedProjectId`/`expectedEpoch`/`expectedRevision`) setzt der
 Server **selbst** aus dem zuletzt beobachteten Read — Write-Tools brauchen es nie
@@ -144,7 +152,10 @@ als Argument, und kein Write geht ohne vorherigen Read raus (Guard-Fehler
 
 Die Remote-Control-API selbst hat keinen Export-Ops — aber LYNX.exe bringt
 einen fensterlosen Export-Modus mit (`LYNX.exe --export <in> <out>`).
-`lynx_export` verkettet beides sicher:
+`lynx_export` verkettet beides sicher (mit `--demo`-Instanz und ohne
+Bereich/`sample_rate` rendert es stattdessen **live** in der laufenden App
+durch `file.export` — gleiche Formate, kein zweiter Prozess; LYNX' 5-Sekunden-
+Antwort-Watchdog wird über das Ziehen der Ausgabedatei überbrückt):
 
 1. **Vollread** der laufenden Session (`project.read`, verlangt gestopptes
    Playback) → natives Projekt-JSON (`.lynx`) im Arbeitsordner,
