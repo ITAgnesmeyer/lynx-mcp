@@ -213,6 +213,7 @@ MCP-Client-Konfiguration (Beispiel, OpenCode/`config.json`-Syntax):
 | Risiko | Maßnahme |
 |---|---|
 | Repo-Doku (`main`) ist neuer als installierte Version 0.1.31.x | `api.describe` als Source of Truth; Features capability-gated |
+| `uvx` bedient aus seinem Wheel-Cache ein altes `lynx-mcp`, weil der Checkout unverändert `version` trägt (Cache-Key = Name+Version) | Bei jedem Werkzeug-Zuwachs `pyproject.toml`-Version hochziehen (0.2.0 seit position/split); im Notfall `uv cache clean lynx-mcp` + Reconnect |
 | `changes`-Gap → Modell handelt auf veralteter Struktur | Server erzwingt Re-Read nach `gap:true` (Tool-Fehler mit Anweisung) |
 | Zu große Notelists im Kontext | `pattern.notes` paginiert; Warnung bei > 2 000 Notes pro Aufruf |
 | Agent toggled Remote Control nicht selbst an | Klare Fehlermeldung + Hinweis auf Setting; `probe`-CLI-Command zum Testen |

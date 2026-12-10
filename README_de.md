@@ -113,8 +113,8 @@ Der Test-Host hat eine eigene CLI: `python -m lynx_mcp.testhost {start,stop,stat
 
 ## Tools (vollständige Remote-Control-Fläche)
 
-Alle 29 Ops des Builds `0.1.31.1` sind in 25 MCP-Tools abgebildet (live
-verifiziert, zuletzt auf Build `0.1.33`); zwei weitere arbeiten lokal an
+Alle 29 Ops des Builds `0.1.31.1` sind in 28 MCP-Tools abgebildet (live
+verifiziert, zuletzt auf Build `0.1.33`); das 29. arbeitet ohne Op an
 Dateien statt am Protokoll: `lynx_export` (Headless-Export über LYNX.exe, aus
 der API sauber ableitbar) und `lynx_project_create` (neue native `.lynx`-
 Projekte, s. unten):

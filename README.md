@@ -114,8 +114,8 @@ The test host has its own CLI: `python -m lynx_mcp.testhost {start,stop,status}`
 
 ## Tools (full remote-control surface)
 
-All 29 ops of build `0.1.31.1` are covered by 25 MCP tools (live verified,
-most recently on build `0.1.33`); two more do local file work without an op:
+All 29 ops of build `0.1.31.1` are covered by 28 MCP tools (live verified,
+most recently on build `0.1.33`); the 29th works on project files without an op:
 `lynx_export` (headless export via LYNX.exe, cleanly derivable from the API)
 and `lynx_project_create` (new native `.lynx` projects, see below):
 

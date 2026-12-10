@@ -262,6 +262,7 @@ tool refuses and that one clip gets split in the GUI by hand.
 | `token not usable` | LYNX rotated the token (restart). A retry re-reads the file; if it persists the instance is gone. |
 | `LYNX ended the connection` | The instance closed. `transport.stop` may still work once (documented), nothing else. |
 | Revision "did not advance" | A write reported success but the revision stayed -- report it, do not assume the change landed. |
+| A tool added to the source is missing/unknown | The bridge was likely started with `uvx --from <dir>`, whose wheel cache is keyed by name+version and can serve a stale build after an un-bumped version. Start it as `uv run --directory <repo> lynx-mcp` instead (always the checkout), or bump the version and `uv cache clean lynx-mcp`. |
 
 ## Limits and what this server will not do
 
