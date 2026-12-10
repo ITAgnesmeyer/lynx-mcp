@@ -68,7 +68,7 @@ the server into starting/stopping LYNX via `lynx_host`.)
 
 [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
 is the workflow skill for that file set (OpenCode/Claude Code format), written in
-English so any model can act on it: the choreography of all 36 tools in tables,
+English so any model can act on it: the choreography of all 37 tools in tables,
 an error vocabulary, ten worked recipes and a troubleshooting section. MCP
 clients without skill support don't need it — the rules are also in the tool
 descriptions.
@@ -148,7 +148,7 @@ test host itself (opt-in via env `LYNX_MCP_ALLOW_HOST=1`):
 | Observing | `lynx_describe` · `lynx_status` · `lynx_session` · `lynx_changes` · `lynx_device_state` |
 | Reading | `lynx_read` (scope `summary`/`pattern_notes`/`playlist`/`session`) · `lynx_snapshot` (JSON on disk, `out_dir` parameter) · `lynx_catalog` (instruments/effects) · `lynx_plugin_inspect` · `lynx_position` (edit cursor in ticks + bar) |
 | Document | `lynx_patch` (JSON Patch, 1–128 ops = 1 undo) |
-| Typed writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` · `lynx_playlist_split` · `lynx_track_names` · `lynx_playlist_group` |
+| Typed writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` · `lynx_playlist_split` · `lynx_track_names` · `lynx_playlist_group` · `lynx_markers` (list/add/move/remove, ticks or seconds) |
 | Transport/history | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
 | Export | `lynx_export` (audio render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` as range, `out_dir`/`filename` as target) |
 | Project files | `lynx_project_create` (new native `.lynx`: empty, or one audio track per `wav`/`aif`/`flac`; no connection needed) |

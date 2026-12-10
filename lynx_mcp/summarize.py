@@ -54,6 +54,17 @@ def summarize(project: dict[str, Any]) -> dict[str, Any]:
             out["tempo"] = {key: project[key]}
     if isinstance(project.get("meter"), dict):
         out["meter"] = project["meter"]
+    arrs = project.get("arrangements")
+    if isinstance(arrs, list) and arrs and isinstance(arrs[0], dict):
+        markers = arrs[0].get("markers")
+        if isinstance(markers, list) and markers:
+            out["markers"] = {
+                "count": len(markers),
+                "at": "/arrangements/0/markers",
+                "first": [{"tick": m[0], "name": m[1]} for m in markers[:20]
+                          if isinstance(m, list) and len(m) >= 2],
+                "more": len(markers) > 20,
+            }
     for key, value in project.items():
         if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
             names = [_entry_name(v) for v in value[:MAX_SAMPLES]]

@@ -35,6 +35,55 @@ MAX_REPLY_CHARS = 200_000     # tool replies are capped (~200 KiB, PLAN sec. 4)
 SUMMARY_PAGES = 16            # <= 16 pages of 32 KiB per summary read
 NOTE_WARN = 2000
 
+# The verified field shapes of the project document (from the LYNX-SHARE
+# writer/reader) -- lynx_describe ships them so a lynx_patch plan does not
+# need the C++ source. A patch must look like what the native writer would
+# emit itself, else LYNX' round-trip check refuses the edit.
+DOCUMENT_SHAPES: dict[str, str] = {
+    "units": "everything ticks; ticksPerBeat from status.ppq (960 in current "
+             "builds); tick = seconds * bpm/60 * ppq; bar 1.1 = tick 0",
+    "bpm beatsPerBar beatUnit": "float, int, 1|2|4|8 at the root",
+    "playlist": "arrangement 0's clips: [[pattern, row, start, length, offset, "
+                "kind, channel], ...] kind 0 pattern 1 audio 2 automation; "
+                "extra fields only as far as they differ from the default",
+    "arrangements": "[{name, markers, markerNotes, loop:[start,end], clips}] -- "
+                    "the key only exists with >1 arrangement or any markers/"
+                    "blocks; arrangement 0's clips live in the root playlist",
+    "markers": "[[tick, name, numerator, denominator(, action)], ...] sorted by "
+               "tick; numerator 0 = plain marker, else a time signature marker; "
+               "action only for Key/Scale markers -- lynx_markers handles these",
+    "playlistTracks": "[[row, name, muted], ...] SPARSE: only rows that are "
+                      "named or muted may appear, empty rows must not be listed",
+    "playlistTrackModes": "[[row, 'audio'|'instrument', mixerInsert, channel], "
+                          "...] assigned rows only; -1 = nothing linked",
+    "playlistTrackGroups": "[[row, grouped, collapsed], ...] grouped=1 joins "
+                           "the header row one row above; the header itself is "
+                           "not listed and carries no clips",
+    "channels": "[{name, instrument, mixer, sample, ...}] mixer = the insert "
+                "the strip sounds through; sample = absolute file path",
+    "mixer": "[{name, volume, pan, muted, solo, monitor, effects}, ...] index 0 "
+             "= master; bus routing = sends [[insert, level], ...] on the child "
+             "plus toMaster false there (lynx_playlist_group does this)",
+    "patterns": "[{name, notes, markers, ...}] pattern markers like the "
+                "arrangement ones; notes read via lynx_read scope=pattern_notes",
+}
+
+
+def _pointer(doc: Any, path: str) -> Any:
+    """RFC 6901 pointer read (None when that branch does not exist)."""
+    cur = doc
+    for raw in path.split("/")[1:]:
+        tok = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(cur, list):
+            if not tok.isdigit() or int(tok) >= len(cur):
+                return None
+            cur = cur[int(tok)]
+        elif isinstance(cur, dict):
+            cur = cur.get(tok)
+        else:
+            return None
+    return cur
+
 
 def out_dir() -> Path:
     """Target for lynx_snapshot: LYNX_MCP_OUT_DIR > out/ in the repo (dev checkout)
@@ -168,7 +217,41 @@ def _write(op: str, args: dict, snapshot: bool = False) -> Any:
     except fence.StaleFenceError as exc:
         return {"error": "stale_fence", "detail": str(exc)}
     except Exception as exc:
-        return _fail(exc)
+        out = _fail(exc)
+        if op == "project.edit" and isinstance(out, dict) and out.get("error") == "invalid":
+            out = _explain_refusal(out, args.get("patch") or [])
+        return out
+
+
+def _explain_refusal(out: dict, patch: list) -> dict:
+    """Self-explanation for a project.edit the native round-trip check refused
+    (RemoteProjectDocument.cpp stage()): answer with the CURRENT values at the
+    patched paths, so the client fixes the shape from the reply itself instead
+    of reading the LYNX source."""
+    detail = str(out.get("detail", ""))
+    if "discard or clamp" not in detail and "not a supported native" not in detail:
+        return out
+    try:
+        proj, meta = _lynx().project_read_full(max_pages=SUMMARY_PAGES)
+        _fence.observe_snapshot(meta)
+    except Exception:
+        return out
+    current: dict[str, Any] = {}
+    for o in patch[:8]:
+        if not isinstance(o, dict):
+            continue
+        path = str(o.get("path", ""))
+        try:
+            text = json.dumps(_pointer(proj, path), ensure_ascii=False)
+        except (TypeError, ValueError):
+            continue
+        current[path] = json.loads(text) if len(text) <= 320 else {"truncated": text[:320] + "..."}
+    if not current:
+        return out
+    return dict(out, current=current,
+                hint="these paths, as the project holds them NOW -- compare "
+                     "with lynx_describe()'s documentShapes; the typed tools "
+                     "(lynx_playlist_group, lynx_markers, ...) apply these rules themselves")
 
 
 def _cap(obj: Any) -> Any:
@@ -193,11 +276,16 @@ def _clean(**pairs: Any) -> dict[str, Any]:
 
 @mcp.tool()
 def lynx_describe() -> dict[str, Any]:
-    """Ops/capabilities/limits of this instance (api.describe).
+    """Ops/capabilities/limits (api.describe) plus the document field shapes.
 
-    Authoritative source for which ops this build has. Works without
-    a running LYNX, with a friendly 'not_running' status."""
-    return _read("api.describe")
+    Authoritative source for which ops this build has AND how the project JSON
+    fields look (documentShapes) -- the shape knowledge a lynx_patch plan needs
+    without reading the LYNX source. Works without a running LYNX: the shapes
+    arrive next to the 'not_running' status."""
+    result = _read("api.describe")
+    if isinstance(result, dict):
+        return dict(result, documentShapes=DOCUMENT_SHAPES)
+    return result
 
 
 @mcp.tool()
@@ -1194,6 +1282,169 @@ def lynx_playlist_group(tracks: list[int] | None = None, name: str | None = None
     moved = [{"from": r, "to": mapping[r]} for r in sorted(sel) if r in mapping]
     return _cap(dict(result, header=header_i if tracks is not None else ungroup,
                      bus=bus, folder=folder, moved=moved))
+
+
+@mcp.tool()
+def lynx_markers(action: str = "list", tick: int | None = None,
+                 seconds: float | None = None, name: str | None = None,
+                 index: int | None = None,
+                 arrangement: int = 0) -> dict[str, Any]:
+    """Time markers of an arrangement: list | add | move | remove.
+
+    LYNX stores them in arrangements[i].markers as rows
+    [tick, name, numerator, denominator(, action)] sorted by tick (numerator
+    0 = a plain marker, else a time signature marker) -- this tool builds and
+    re-sorts that shape server-side, so the patch survives LYNX' round-trip
+    check without the client knowing it. Position as `tick` or `seconds`
+    (converted with bpm x status ppq -- for stems whose onset you measured in
+    seconds). add: `name` defaults to the next free number; move: `index`
+    plus new tick/seconds and/or `name`; remove: `index`. Marker notes
+    (markerNotes) travel with their marker; markers carrying an action
+    (Key/Scale) are listed but never edited. list answers WITHOUT a write;
+    the others are ONE project.edit = ONE undo (the full read runs here).
+    Reply: markers [{index, tick, seconds, bar, beat, name}], revision."""
+    if action not in ("list", "add", "move", "remove"):
+        return {"error": "invalid", "detail": "action: list|add|move|remove"}
+    if tick is not None and seconds is not None:
+        return {"error": "invalid", "detail": "give tick or seconds -- not both"}
+    if tick is not None and (isinstance(tick, bool) or not isinstance(tick, int)
+                             or tick < 0):
+        return {"error": "invalid", "detail": "tick must be an integer >= 0"}
+    if seconds is not None and (isinstance(seconds, bool)
+                                or not isinstance(seconds, (int, float)) or seconds < 0):
+        return {"error": "invalid", "detail": "seconds must be a number >= 0"}
+    if index is not None and (isinstance(index, bool) or not isinstance(index, int)
+                              or index < 0):
+        return {"error": "invalid", "detail": "index must be an integer >= 0"}
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        return {"error": "invalid", "detail": "name must be a non-empty string"}
+    if isinstance(arrangement, bool) or not isinstance(arrangement, int) or arrangement < 0:
+        return {"error": "invalid", "detail": "arrangement must be an index >= 0"}
+    try:
+        proj, meta = _lynx().project_read_full(max_pages=SUMMARY_PAGES)
+        _fence.observe_snapshot(meta)
+    except Exception as exc:
+        return _fail(exc)
+    st = _read("status")
+    if isinstance(st, dict) and st.get("error"):
+        return st
+    tps = float(st.get("bpm", proj.get("bpm", 120.0))) / 60.0 * (st.get("ppq") or 960)
+    bar_ticks = int(st.get("barTicks", 3840)) or 3840
+    beats = int(st.get("beatsPerBar", 4)) or 4
+    if seconds is not None:
+        tick = round(float(seconds) * tps)
+
+    arrs = proj.get("arrangements")
+    if arrs is None:
+        arrs = []
+    if not isinstance(arrs, list):
+        return {"error": "invalid", "detail": "the arrangements key is not a list"}
+    if arrangement >= len(arrs) and arrangement > 0:
+        return {"error": "invalid",
+                "detail": f"no arrangement {arrangement} (the project has {len(arrs)})"}
+    ent = arrs[arrangement] if arrangement < len(arrs) else None
+    if ent is not None and not isinstance(ent, dict):
+        return {"error": "invalid", "detail": f"arrangement {arrangement} is not an object"}
+
+    rows: list[list] = []
+    for k, m in enumerate((ent or {}).get("markers") or []):
+        if (not isinstance(m, list) or not 4 <= len(m) <= 5
+                or not isinstance(m[0], int) or not isinstance(m[1], str)
+                or not isinstance(m[2], int) or not isinstance(m[3], int)):
+            return {"error": "invalid",
+                    "detail": f"marker {k} is not [tick, name, num, denom(, action)]"
+                              " -- see lynx_describe() documentShapes"}
+        if len(m) == 5 and m[4] != 0 and action != "list":
+            return {"error": "invalid",
+                    "detail": f"marker {k} carries an action (Key/Scale) -- "
+                              "lynx_markers never edits those (use lynx_patch)"}
+        rows.append(list(m[:4]))
+    notes_raw = ent.get("markerNotes") if ent else None
+    if isinstance(notes_raw, list) and action != "list" and any(
+            not isinstance(n, list) or len(n) < 2 or not isinstance(n[0], int)
+            for n in notes_raw):
+        return {"error": "invalid",
+                "detail": "the markerNotes are not [[markerIndex, text], ...]"}
+    notes = ([[n[0], n[1]] for n in notes_raw] if isinstance(notes_raw, list) else [])
+
+    def shown() -> list[dict]:
+        return [{"index": k, "tick": m[0], "name": m[1],
+                 "seconds": round(m[0] / tps, 4),
+                 "bar": 1 + m[0] // bar_ticks,
+                 "beat": 1 + (m[0] % bar_ticks) * beats // bar_ticks,
+                 **({"meter": f"{m[2]}/{m[3]}"} if m[2] else {})}
+                for k, m in enumerate(rows)]
+
+    if action == "list":
+        return _cap({"action": "list", "count": len(rows),
+                     "markers": shown(), "arrangements": len(arrs)})
+
+    if action == "add":
+        if tick is None:
+            return {"error": "invalid", "detail": "add needs a position: tick or seconds"}
+        taken = {m[1] for m in rows}
+        nm = (name.strip() if name
+              else next(str(k) for k in range(1, 100000) if str(k) not in taken))
+        rows.append([tick, nm, 0, 4])
+        order = sorted(range(len(rows)), key=lambda k: rows[k][0])
+        rows = [rows[k] for k in order]
+        old2new = {k: j for j, k in enumerate(order)}
+        notes = [[old2new[n[0]], n[1]] for n in notes if n[0] in old2new]
+    elif action == "move":
+        if index is None:
+            return {"error": "invalid", "detail": "move needs the marker index"}
+        if index >= len(rows):
+            return {"error": "invalid",
+                    "detail": f"no marker {index} (there are {len(rows)})"}
+        if tick is None and name is None:
+            return {"error": "invalid", "detail": "move needs a new tick/seconds or name"}
+        m = rows[index]
+        rows[index] = [m[0] if tick is None else tick,
+                       m[1] if name is None else name.strip(), m[2], m[3]]
+        order = sorted(range(len(rows)), key=lambda k: rows[k][0])
+        rows = [rows[k] for k in order]
+        old2new = {k: j for j, k in enumerate(order)}
+        notes = [[old2new[n[0]], n[1]] for n in notes if n[0] in old2new]
+    else:  # remove
+        if index is None:
+            return {"error": "invalid", "detail": "remove needs the marker index"}
+        if index >= len(rows):
+            return {"error": "invalid",
+                    "detail": f"no marker {index} (there are {len(rows)})"}
+        rows.pop(index)
+        notes = [[n[0] - (1 if n[0] > index else 0), n[1]]
+                 for n in notes if n[0] != index]
+
+    ops: list[dict] = []
+    collapsed = False
+    path_m = f"/arrangements/{arrangement}/markers"
+    if rows:
+        if ent is None:
+            ops.append({"op": "add", "path": "/arrangements",
+                        "value": [{"name": "Arrangement 1", "markers": rows}]})
+        else:
+            ops.append({"op": "add", "path": path_m, "value": rows})
+    else:  # the native writer omits empty markers -- keep it that way
+        if ent is None or "markers" not in ent:
+            return {"error": "invalid", "detail": "there are no markers to remove"}
+        extra = {k for k in ent if k not in ("markers", "markerNotes")}
+        if len(arrs) == 1 and not (extra - {"name"}) \
+                and ent.get("name", "Arrangement 1") == "Arrangement 1":
+            collapsed = True   # the whole arrangements key collapses with it
+            ops.append({"op": "remove", "path": "/arrangements"})
+        else:
+            ops.append({"op": "remove", "path": path_m})
+    if isinstance(notes_raw, list) and not collapsed:
+        if notes and notes != [[n[0], n[1]] for n in notes_raw]:
+            ops.append({"op": "add", "path": f"/arrangements/{arrangement}/markerNotes",
+                        "value": notes})
+        elif not notes and "markerNotes" in (ent or {}):
+            ops.append({"op": "remove", "path": f"/arrangements/{arrangement}/markerNotes"})
+
+    result = _write("project.edit", {"patch": ops}, snapshot=True)
+    if isinstance(result, dict) and result.get("error"):
+        return result
+    return _cap(dict(result, action=action, count=len(rows), markers=shown()))
 
 
 # --- Transport & history --------------------------------------------------------

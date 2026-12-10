@@ -578,6 +578,133 @@ def test_group_write_error_passes_through(mock):
     assert r["error"] == "invalid" and "moved" not in r
 
 
+# --- lynx_markers -----------------------------------------------------------------
+
+def _marker_doc(markers=None, notes=None, name="Arrangement 1", extra=None) -> bytes:
+    doc = json.loads(_group_doc())            # bpm 130 -> 0.5 s = tick 1040 (ppq 960)
+    ent: dict = {"name": name}
+    if markers is not None:
+        ent["markers"] = markers
+    if notes is not None:
+        ent["markerNotes"] = notes
+    ent.update(extra or {})
+    doc["arrangements"] = [ent]
+    return json.dumps(doc).encode()
+
+
+def test_markers_invalid_before_io(mock):
+    assert server.lynx_markers(action="teleport")["error"] == "invalid"
+    assert server.lynx_markers(action="add", tick=1, seconds=2)["error"] == "invalid"
+    assert not mock.requests
+
+
+def test_markers_list_writes_nothing(mock):
+    mock.respond("project.read", make_read_pages(
+        _marker_doc(markers=[[100, "2", 0, 4], [0, "1", 3, 4]]), page_size=64))
+    r = server.lynx_markers()
+    assert r["count"] == 2 and r["markers"][1]["meter"] == "3/4"
+    assert not [q for q in mock.requests if q["op"] == "project.edit"]
+
+
+def test_markers_add_sorts_and_remaps_notes(mock):
+    mock.respond("project.read", make_read_pages(
+        _marker_doc(markers=[[100, "1", 0, 4], [50, "2", 0, 4]], notes=[[0, "intro"]]),
+        page_size=64))
+    r = server.lynx_markers(action="add", tick=75)
+    assert r["action"] == "add" and r["count"] == 3
+    ops = {o["path"]: o for o in _last(mock, "project.edit")["patch"]}
+    assert ops["/arrangements/0/markers"]["value"] == \
+        [[50, "2", 0, 4], [75, "3", 0, 4], [100, "1", 0, 4]]
+    assert ops["/arrangements/0/markerNotes"]["value"] == [[2, "intro"]]
+    assert r["markers"][1]["tick"] == 75 and r["markers"][1]["bar"] == 1
+
+
+def test_markers_seconds_use_bpm_and_ppq(mock):
+    mock.respond("project.read", make_read_pages(_marker_doc(), page_size=64))
+    r = server.lynx_markers(action="add", seconds=0.5)
+    m = r["markers"][0]
+    assert m["tick"] == round(0.5 * 130 / 60 * 960) == 1040 and m["name"] == "1"
+
+
+def test_markers_add_creates_the_arrangements_key(mock):
+    mock.respond("project.read", make_read_pages(_group_doc(), page_size=64))
+    r = server.lynx_markers(action="add", tick=52752)
+    assert not r.get("error")
+    assert _last(mock, "project.edit")["patch"] == [
+        {"op": "add", "path": "/arrangements",
+         "value": [{"name": "Arrangement 1", "markers": [[52752, "1", 0, 4]]}]}]
+
+
+def test_markers_move_rename_then_remove(mock):
+    mock.respond("project.read", make_read_pages(
+        _marker_doc(markers=[[0, "1", 0, 4], [100, "2", 0, 4]]), page_size=64))
+    r = server.lynx_markers(action="move", index=1, name="Kick")
+    assert r["markers"][1]["name"] == "Kick"
+    assert _last(mock, "project.edit")["patch"][0]["value"] == \
+        [[0, "1", 0, 4], [100, "Kick", 0, 4]]
+    r = server.lynx_markers(action="remove", index=0)
+    assert r["count"] == 1 and r["markers"][0]["tick"] == 100   # mock doc is unchanged
+
+
+def test_markers_remove_last_marker_collapses(mock):
+    mock.respond("project.read", make_read_pages(
+        _marker_doc(markers=[[10, "1", 0, 4]]), page_size=64))
+    r = server.lynx_markers(action="remove", index=0)
+    assert r["count"] == 0
+    assert _last(mock, "project.edit")["patch"] == [
+        {"op": "remove", "path": "/arrangements"}]
+
+
+def test_markers_removes_notes_key_with_the_last_marker(mock):
+    mock.respond("project.read", make_read_pages(
+        _marker_doc(markers=[[10, "1", 0, 4], [20, "2", 0, 4]], notes=[[1, "x"]]),
+        page_size=64))
+    r = server.lynx_markers(action="remove", index=1)
+    assert r["count"] == 1
+    ops = _last(mock, "project.edit")["patch"]
+    assert {"op": "remove", "path": "/arrangements/0/markerNotes"} in ops
+    assert ops[0] == {"op": "add", "path": "/arrangements/0/markers",
+                      "value": [[10, "1", 0, 4]]}
+
+
+def test_markers_refuse_key_scale_markers(mock):
+    mock.respond("project.read", make_read_pages(
+        _marker_doc(markers=[[0, "C", 0, 4, 5]]), page_size=64))
+    r = server.lynx_markers(action="add", tick=10)
+    assert r["error"] == "invalid" and "carries an action" in r["detail"]
+
+
+def test_read_summary_includes_markers(mock):
+    mock.respond("project.read", make_read_pages(
+        _marker_doc(markers=[[42, "hit", 0, 4]]), page_size=64))
+    r = server.lynx_read(scope="summary")
+    assert r["markers"]["count"] == 1
+    assert r["markers"]["first"] == [{"tick": 42, "name": "hit"}]
+
+
+# --- self-explaining replies ---------------------------------------------------------
+
+def test_describe_carries_document_shapes(mock):
+    r = server.lynx_describe()
+    assert "playlistTracks" in r["documentShapes"] and "markers" in r["documentShapes"]
+    mock.error("api.describe", "no LYNX around", "not_running")
+    r = server.lynx_describe()
+    assert r["error"] == "not_running" and "units" in r["documentShapes"]
+
+
+def test_edit_refusal_comes_back_with_current_values(mock):
+    mock.error("project.edit", "Edited document has unsupported fields, invalid "
+                               "types or values the native format would discard "
+                               "or clamp", "invalid")
+    mock.respond("project.read", make_read_pages(_group_doc(), page_size=64))
+    server.lynx_read(scope="summary")          # the patch needs a fresh snapshot
+    r = server.lynx_patch([{"op": "add", "path": "/playlistTracks",
+                            "value": [[0, "", False]]}])
+    assert r["error"] == "invalid"
+    assert r["current"]["/playlistTracks"] == json.loads(_group_doc())["playlistTracks"]
+    assert "documentShapes" in r["hint"]
+
+
 # --- lynx_position & lynx_playlist_split ------------------------------------------
 
 def _split_doc(rows=(0, 1, 2, 3, 4), envelope_row=None):
