@@ -517,6 +517,18 @@ def test_group_builds_folder_and_bus(mock):
                if "toMaster" in o["path"])   # key may not exist in the tree yet
 
 
+def test_group_in_unnamed_doc_keeps_tracks_sparse(mock):
+    # project_create rows have no playlistTracks entries -- the native format
+    # sparsifies them, listing empties the round-trip check would discard
+    doc = json.loads(_group_doc())
+    doc.pop("playlistTracks")
+    mock.respond("project.read", make_read_pages(json.dumps(doc).encode(), page_size=64))
+    r = server.lynx_playlist_group(tracks=[1, 2], name="Drums")
+    assert r["header"] == 1
+    ops = {o["path"]: o for o in _last(mock, "project.edit")["patch"]}
+    assert ops["/playlistTracks"]["value"] == [[1, "Drums", False]]
+
+
 def test_group_invalid_args_before_any_io(mock):
     assert server.lynx_playlist_group()["error"] == "invalid"
     assert server.lynx_playlist_group(tracks=[1], ungroup=1)["error"] == "invalid"

@@ -1143,7 +1143,8 @@ def lynx_playlist_group(tracks: list[int] | None = None, name: str | None = None
             new_tracks.append([i, folder, False])
         else:
             nm, mt = stored.get(r, ("", False))
-            new_tracks.append([i, nm, mt])
+            if nm or mt:      # native sparsifies playlistTracks (ProjectFile.cpp:3827)
+                new_tracks.append([i, nm, mt])   # -- empty rows must not be listed
 
     # --- mixer routing ------------------------------------------------------------
     ops: list[dict] = []
