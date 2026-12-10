@@ -44,6 +44,7 @@ Bezugsquellen (Stand 2026-11):
 | Passthrough-Tool `lynx_op`? | **Nein** (initial) | Würde Frames/Größenlimits und Token-Leaks unnötig dem Modell überlassen; `api.describe` liefert die Ops-Liste stattdessen an `lynx_describe` |
 | Voll-Snapshot `project.read` | Nur als **Zusammenfassungs-Tool** mit Paging, niemals alles ins Kontext | Bis 64 MiB Dokument; Kontext-Limit |
 | Verbindung | Lazy: erster Tool-Aufruf liest Discovery, verbindet, validiert `pid`; reconnect bei Tod des LYNX-Prozesses | `pid`-Prüfung gegen Port-Wiederverwendung |
+| Zielplattform / CI | **Windows; kein GitHub-Actions-Workflow** (am 2026-12-10 entfernt). Qualität bleibt lokal: `ruff check .`, `pyright`, `pytest -q` | LYNX läuft nur unter Windows (allenfalls noch macOS); eine Linux-Matrix prüft POSIX-Pfade, die niemand betreibt, und die Windows-Runner-Administratoren-ACLs (Datei-Eigentümer = `BUILTIN\Administrators`) erzeugen CI-Besonderheiten statt echter Befunde |
 
 ## 2. Architektur
 
