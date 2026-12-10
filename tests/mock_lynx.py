@@ -31,8 +31,14 @@ def private_file(path: Path) -> Path:
         out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
                              capture_output=True, check=True, text=True).stdout
         sid = out.split(",")[1].strip().strip('"')
+        # DACL first, owner last: /setowner materialises inherited ACEs, so it
+        # must not run before the grants are replaced. (Owner matters because an
+        # elevated built-in Administrator - GitHub runner - owns new files as
+        # BUILTIN\\Administrators (S-1-5-32-544), which client.py rejects.)
         subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r",
                         f"*{sid}:F", "*S-1-5-18:F"],
+                       capture_output=True, check=True)
+        subprocess.run(["icacls", str(path), "/setowner", f"*{sid}"],
                        capture_output=True, check=True)
     else:
         os.chmod(path, 0o600)
