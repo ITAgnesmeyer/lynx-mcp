@@ -404,3 +404,163 @@ def test_snapshot_out_dir_param(mock, tmp_path):
     assert (tmp_path / "snap").is_dir()
     r = server.lynx_snapshot(out_dir="relative")
     assert r["error"] == "invalid"
+
+
+# --- lynx_track_names: Spur-Namen aus Clips --------------------------------------
+
+def _names_doc():
+    return json.dumps({
+        "bpm": 130.0,
+        "channels": [{"name": "a", "sample": "D:\\musik\\a.wav"},
+                     {"name": "b", "sample": "D:/musik/Becken.wav"},
+                     {"name": "c", "sample": ""}],
+        "patterns": [{"name": "Pattern 1"}],
+        "playlist": [
+            [0, 0, 0, 1061920, 0, 1, 0],     # row 0: audio via a.wav
+            [0, 1, 0, 960, 0, 1, 1],         # row 1: audio via Becken.wav
+            [0, 2, 0, 960, 0, 1, 2],         # row 2: no sample -> nothing
+            [0, 3, 0, 960, 0, 0, 0],         # row 3: pattern clip
+        ],
+        "playlistTrackModes": [[0, "audio", 1, -1], [1, "audio", 2, -1],
+                               [2, "audio", 3, -1], [3, "audio", -1, -1]],
+        "mixer": [{"name": "Master"}, {"name": "Insert 1"},
+                  {"name": "Insert 2"}, {"name": "Insert 3"}],
+    }).encode()
+
+
+def test_track_names_derived_from_clips(mock):
+    mock.respond("project.read", make_read_pages(_names_doc(), page_size=64))
+    r = server.lynx_track_names()
+    assert [a["name"] for a in r["applied"]] == ["a", "Becken", "Pattern 1"]
+    assert r["skipped"] == []
+    ops = _last(mock, "project.edit")["patch"]
+    assert [o["path"] for o in ops] == ["/mixer/1/name", "/mixer/2/name",
+                                        "/playlistTracks"]
+    assert ops[-1]["value"] == [[0, "a", False], [1, "Becken", False],
+                                [2, "", False], [3, "Pattern 1", False]]
+    assert all(o["op"] == "replace" for o in ops[:2])
+    assert ops[2]["op"] == "add"          # the key may not exist yet in the tree
+    assert _last(mock, "project.edit")["snapshotId"] == "snap-mock-1"
+
+
+def test_track_names_explicit_null_skips_and_dry_run(mock):
+    mock.respond("project.read", make_read_pages(_names_doc(), page_size=64))
+    r = server.lynx_track_names(names=["Kick", None, "Ghost"], dry_run=True)
+    assert r["dryRun"] is True and r["revision"] == 7
+    assert r["applied"] == [{"track": 0, "name": "Kick", "target": "mixer/1"},
+                            {"track": 2, "name": "Ghost", "target": "mixer/3"}]
+    assert not [q for q in mock.requests if q["op"] == "project.edit"]
+
+
+def test_track_names_invalid_before_any_io(mock):
+    too_many: list[str | None] = ["x"] * 501
+    assert server.lynx_track_names(names=too_many)["error"] == "invalid"
+    assert server.lynx_track_names(names=json.loads("[42]"))["error"] == "invalid"
+    assert mock.requests == []
+
+
+def test_track_names_write_error_passes_through(mock):
+    mock.respond("project.read", make_read_pages(_names_doc(), page_size=64))
+    mock.error("project.edit", "row locked", "invalid")
+    r = server.lynx_track_names()
+    assert r["error"] == "invalid" and "applied" not in r
+
+
+# --- lynx_playlist_group: Ordner + Bus in einem Schritt --------------------------
+
+def _group_doc(groups=None, nest=None):
+    doc = {
+        "bpm": 130.0,
+        "channels": [{"name": f"c{i}", "sample": f"D:/m/{i}.wav"} for i in range(5)],
+        "playlist": [[0, r, r, 0 if r == 0 else 960, 0, 1, r] for r in range(5)],
+        "playlistTrackModes": [[r, "audio", r + 1, -1] for r in range(5)],
+        "playlistTracks": [[r, f"row{r}", r == 3] for r in range(5)],  # row 3 muted
+        "mixer": [{"name": "Master"}, {"name": "Insert 1"}, {"name": "Insert 2"},
+                  {"name": "Insert 3"}, {"name": "Insert 4"}, {"name": "Insert 5"},
+                  {"name": "Insert 6"}, {"name": "Insert 7"}],
+    }
+    if groups is not None:
+        doc["playlistTrackGroups"] = groups
+    if nest is not None:
+        doc["playlistTrackNest"] = nest
+    return json.dumps(doc).encode()
+
+
+# foldered layout: header row 1 -> bus insert 2, children rows 2,3 -> inserts 3,4
+def _folder_doc() -> bytes:
+    proj = json.loads(_group_doc(groups=[[2, 1, 0], [3, 1, 0]]))
+    proj["mixer"][2]["name"] = "Drums"
+    for i in (3, 4):
+        proj["mixer"][i]["toMaster"] = False
+        proj["mixer"][i]["sends"] = [[2, 1.0]]
+    proj["playlist"] = [c for c in proj["playlist"] if c[1] != 1]  # header: no clips
+    return json.dumps(proj).encode()
+
+
+def test_group_builds_folder_and_bus(mock):
+    mock.respond("project.read", make_read_pages(_group_doc(), page_size=64))
+    r = server.lynx_playlist_group(tracks=[1, 2], name="Drums")
+    assert (r["header"], r["bus"], r["folder"]) == (1, 6, "Drums")
+    assert r["moved"] == [{"from": 1, "to": 2}, {"from": 2, "to": 3}]
+    ops = {o["path"]: o for o in _last(mock, "project.edit")["patch"]}
+    assert [c[1] for c in ops["/playlist"]["value"]] == [0, 2, 3, 4, 5]
+    assert [1, "audio", 6, -1] in ops["/playlistTrackModes"]["value"]
+    assert ops["/playlistTrackGroups"]["value"] == [[2, 1, 0], [3, 1, 0]]
+    assert ops["/playlistTracks"]["value"] == [
+        [0, "row0", False], [1, "Drums", False], [2, "row1", False],
+        [3, "row2", False], [4, "row3", True], [5, "row4", False]]   # muted travels
+    assert ops["/mixer/6/name"]["value"] == "Drums"
+    for kid in (2, 3):                       # children -> bus, post-fader
+        assert ops[f"/mixer/{kid}/toMaster"]["value"] is False
+        assert ops[f"/mixer/{kid}/sends"]["value"] == [[6, 1.0]]
+    assert all(o["op"] == "add" for o in _last(mock, "project.edit")["patch"]
+               if "toMaster" in o["path"])   # key may not exist in the tree yet
+
+
+def test_group_invalid_args_before_any_io(mock):
+    assert server.lynx_playlist_group()["error"] == "invalid"
+    assert server.lynx_playlist_group(tracks=[1], ungroup=1)["error"] == "invalid"
+    assert server.lynx_playlist_group(tracks=[])["error"] == "invalid"
+    assert server.lynx_playlist_group(tracks=[1, 1])["error"] == "invalid"
+    assert server.lynx_playlist_group(tracks=[1], name="  ")["error"] == "invalid"
+    assert mock.requests == []
+
+
+def test_group_guards_on_existing_folders(mock):
+    mock.respond("project.read", make_read_pages(_folder_doc(), page_size=64))
+    assert "already inside a folder" in server.lynx_playlist_group(tracks=[2])["detail"]
+    assert "folder header" in server.lynx_playlist_group(tracks=[1, 4])["detail"]
+    assert "does not exist" in server.lynx_playlist_group(tracks=[9])["detail"]
+    assert not [q for q in mock.requests if q["op"] == "project.edit"]
+
+
+def test_group_rejects_nested_and_already_routed(mock):
+    mock.respond("project.read", make_read_pages(_group_doc(nest=[[1, 2]]), page_size=64))
+    assert "playlistTrackNest" in server.lynx_playlist_group(tracks=[0, 2])["detail"]
+    proj = json.loads(_group_doc())
+    proj["mixer"][2] = dict(proj["mixer"][2], toMaster=False, sends=[[5, 1.0]])
+    mock.respond("project.read", make_read_pages(json.dumps(proj).encode(), page_size=64))
+    r = server.lynx_playlist_group(tracks=[1, 2])   # kids carry foreign routes
+    assert r["error"] == "invalid" and "already routed" in r["detail"]
+
+
+def test_ungroup_drops_header_and_routing(mock):
+    mock.respond("project.read", make_read_pages(_folder_doc(), page_size=64))
+    r = server.lynx_playlist_group(ungroup=1)
+    assert (r["header"], r["bus"]) == (1, 2)
+    assert r["moved"] == [{"from": 2, "to": 1}, {"from": 3, "to": 2}]
+    ops = {o["path"]: o for o in _last(mock, "project.edit")["patch"]}
+    assert [c[1] for c in ops["/playlist"]["value"]] == [0, 1, 2, 3]
+    assert ops["/playlistTrackGroups"]["value"] == []
+    assert [t[1] for t in ops["/playlistTracks"]["value"]] == \
+        ["row0", "row2", "row3", "row4"]
+    for kid in (3, 4):                       # children -> Master again
+        assert ops[f"/mixer/{kid}/sends"]["value"] == []
+        assert ops[f"/mixer/{kid}/toMaster"]["value"] is True
+
+
+def test_group_write_error_passes_through(mock):
+    mock.respond("project.read", make_read_pages(_group_doc(), page_size=64))
+    mock.error("project.edit", "revision moved", "invalid")
+    r = server.lynx_playlist_group(tracks=[1, 2])
+    assert r["error"] == "invalid" and "moved" not in r

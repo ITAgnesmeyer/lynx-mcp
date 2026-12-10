@@ -59,10 +59,11 @@ environment variables are optional — see the Test Host section for defaults.)
 ### Skill for agents (optional)
 
 [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
-contains a short workflow skill (OpenCode/Claude Code format) for clients that
-support skills: read/write cycle, notes replacement without losing
-expressions, snapshot→patch→undo choreography. MCP clients without skill
-support don't need it — the rules are also in the tool descriptions.
+is the workflow skill for that file set (OpenCode/Claude Code format), written in
+English so any model can act on it: the choreography of all 29 tools in tables,
+an error vocabulary, eight worked recipes and a troubleshooting section. MCP
+clients without skill support don't need it — the rules are also in the tool
+descriptions.
 
 ## Development / classic installation
 
@@ -114,18 +115,19 @@ The test host has its own CLI: `python -m lynx_mcp.testhost {start,stop,status}`
 ## Tools (full remote-control surface)
 
 All 29 ops of build `0.1.31.1` are covered by 25 MCP tools (live verified,
-most recently on build `0.1.33`); `lynx_export` adds headless export via
-LYNX.exe as a 26th tool (not an op, but cleanly derivable from the API, see
-below):
+most recently on build `0.1.33`); two more do local file work without an op:
+`lynx_export` (headless export via LYNX.exe, cleanly derivable from the API)
+and `lynx_project_create` (new native `.lynx` projects, see below):
 
 | Area | Tools |
 | --- | --- |
 | Observing | `lynx_describe` · `lynx_status` · `lynx_session` · `lynx_changes` · `lynx_device_state` |
 | Reading | `lynx_read` (scope `summary`/`pattern_notes`/`playlist`/`session`) · `lynx_snapshot` (JSON on disk, `out_dir` parameter) · `lynx_catalog` (instruments/effects) · `lynx_plugin_inspect` |
 | Document | `lynx_patch` (JSON Patch, 1–128 ops = 1 undo) |
-| Typed writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` |
+| Typed writes | `lynx_tempo_set` · `lynx_pattern_create` / `_clone` / `_set` · `lynx_notes_replace` · `lynx_channel_create` / `_set` · `lynx_mixer_set` · `lynx_instrument_replace` · `lynx_effect_load` / `_remove` · `lynx_plugin_parameters` · `lynx_playlist_edit` · `lynx_track_names` · `lynx_playlist_group` |
 | Transport/history | `lynx_transport` (play/stop) · `lynx_history` (undo/redo) |
 | Export | `lynx_export` (audio render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` as range, `out_dir`/`filename` as target) |
+| Project files | `lynx_project_create` (new native `.lynx`: empty, or one audio track per `wav`/`aif`/`flac`; no connection needed) |
 
 The server sets the fence triple (`expectedProjectId`/`expectedEpoch`/
 `expectedRevision`) **itself** from the most recently observed read — write
@@ -174,11 +176,46 @@ blocked allowlist-side in `project.edit` ("cannot introduce new sample/zone
 paths") — imports remain reserved for the UI; afterwards the agent places
 audio clips freely via `lynx_playlist_edit`.
 
+**Track names:** a Playlist row has its own patchable name field
+(`playlistTracks [index, name, muted]`); while that field is empty the row shows
+the name of the mixer track it is linked to. `lynx_track_names` sets **both** and
+takes away the research behind that: without arguments every row is named after
+the file of its first audio clip (without extension) or the pattern of its first
+pattern clip; `names=[...]` sets names per row directly, `dry_run=true` shows
+the plan. The read-before-write, the row→mixer mapping and the atomic
+`project.edit` (one undo step) all happen inside the tool.
+
+**Grouping:** `lynx_playlist_group(tracks=[1,2,3], name="Drums")` builds LYNX's
+own group-bus layout in one call — a new header row linked to the first free
+mixer insert (named like the folder, so it works as the bus), the selected rows
+beneath it, their clips and names travelling along, the children routed
+post-fader through the bus (`toMaster=false`, first send `[bus, 1.0]`).
+`ungroup=<header row>` reverses it: the header disappears, the children return
+to the Master. Both directions are one `project.edit` = one undo, and every
+guard (unknown row, row already in a folder, folder cut in half, foreign
+routing, no free insert, running transport) answers **before** anything is
+written.
+
+### New projects (`lynx_project_create`)
+
+The protocol also has no `project.new` — but LYNX opens hand-written native
+project files (`lynx-json/1`, the format `lynx_snapshot`/`lynx_export` reveal)
+and repairs hand-written audio clips on load. `lynx_project_create` writes
+exactly that: an empty project, or **one audio track per file** in
+`audio_files` — an `audioClip` channel plus a playlist clip at tick 0 whose
+length comes from the file header at the project tempo (PPQ 960; header
+parsers for WAV/AIFF/FLAC, no decoder). The samples are referenced by
+absolute path and **streamed in place, never copied**. `filename` is a plain
+stem (max 96 characters), `out_dir` (absolute, `~` allowed) defaults to the
+work folder; an existing file answers `exists` unless `overwrite=true`.
+Opening the result means (re)starting LYNX with the file — the server never
+launches LYNX itself, the test host CLI offers `start --project` for that.
+
 ## Status
 
-Early-stage project following the milestones in [PLAN.md](PLAN.md) (M0–M6):
-all milestones are done — M0–M5 live-verified against a running instance
-(the write ride is repeatable via `tests/live_ride.py`), M6 covers
+Early-stage project following the milestones in [PLAN.md](PLAN.md) (M0–M7):
+all milestones are done — M0–M5 and M7 live-verified against a running
+instance (the write ride is repeatable via `tests/live_ride.py`), M6 covers
 hardening/docs and is complete apart from the optional upstream PR. Open
 items: see PLAN.md §5.
 

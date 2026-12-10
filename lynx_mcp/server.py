@@ -23,7 +23,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from . import __version__, client, fence, summarize, testhost
+from . import __version__, client, fence, project, summarize, testhost
 
 MAX_REPLY_CHARS = 200_000     # tool replies are capped (~200 KiB, PLAN sec. 4)
 SUMMARY_PAGES = 16            # <= 16 pages of 32 KiB per summary read
@@ -509,6 +509,337 @@ def lynx_playlist_edit(edits: list[dict]) -> dict[str, Any]:
     return _write("playlist.edit", {"edits": edits})
 
 
+def _stem_of(path: str) -> str:
+    """Last path segment without extension; works with / and \\ separators."""
+    base = re.split(r"[/\\]", path.rstrip("/\\"))[-1]
+    return re.sub(r"\.[^.]*$", "", base) or base
+
+
+def _row_count(proj: dict) -> int:
+    """Number of Playlist rows the document actually uses (any list's max + 1)."""
+    rows = 0
+    for key, field in (("playlistTrackModes", 0), ("playlistTracks", 0),
+                       ("playlistTrackGroups", 0), ("playlist", 1)):
+        for entry in proj.get(key) or []:
+            if isinstance(entry, list) and len(entry) > field and isinstance(entry[field], int):
+                rows = max(rows, entry[field] + 1)
+    return rows
+
+
+def _stored_names(proj: dict) -> dict[int, tuple[str, bool]]:
+    """playlistTracks rows as {index: (name, muted)}."""
+    out = {}
+    for t in proj.get("playlistTracks") or []:
+        if isinstance(t, list) and len(t) == 3 and isinstance(t[0], int):
+            out[t[0]] = (str(t[1]), bool(t[2]))
+    return out
+
+
+@mcp.tool()
+def lynx_track_names(names: list[str | None] | None = None,
+                     dry_run: bool = False) -> dict[str, Any]:
+    """Name the Playlist tracks (arrangement rows) -- ONE atomic project.edit = ONE undo.
+
+    Without `names` every row takes the file name of its first audio clip
+    (without extension) or the name of its first pattern clip; with `names`
+    entry i renames row i (null = leave it). A row shows its own name field
+    (`playlistTracks`) and falls back to the linked mixer track's name while
+    that field is empty -- so the tool sets BOTH: the row name always, the
+    mixer name when the row is linked. Rows beyond the last known row appear
+    in `skipped`. The read-before-write runs here -- no lynx_read needed
+    before this call. dry_run=true only returns the plan. Reply: applied
+    [{track, name, target}], skipped, revision."""
+    if names is not None:
+        if len(names) > 500:
+            return {"error": "invalid", "detail": "names covers at most 500 rows"}
+        bad = [i for i, n in enumerate(names) if n is not None and not isinstance(n, str)]
+        if bad:
+            return {"error": "invalid",
+                    "detail": f"names[{bad[0]}] must be a string or null"}
+    try:
+        proj, meta = _lynx().project_read_full(max_pages=SUMMARY_PAGES)
+        _fence.observe_snapshot(meta)
+    except Exception as exc:
+        return _fail(exc)
+    if names is not None:
+        plan = {i: n.strip() for i, n in enumerate(names)
+                if isinstance(n, str) and n.strip()}
+    else:
+        plan = {}
+        channels = proj.get("channels") or []
+        patterns = proj.get("patterns") or []
+        for clip in proj.get("playlist") or []:
+            # audio clip: [pattern, track, start, length, offset, 1, channel, ...]
+            if not isinstance(clip, list) or len(clip) < 7 or not isinstance(clip[1], int):
+                continue
+            row = clip[1]
+            if row in plan:
+                continue
+            if clip[5] == 1 and isinstance(clip[6], int) and 0 <= clip[6] < len(channels):
+                ch = channels[clip[6]]
+                sample = ch.get("sample") if isinstance(ch, dict) else None
+                if isinstance(sample, str) and sample:
+                    plan[row] = _stem_of(sample)
+            elif clip[5] == 0 and isinstance(clip[0], int) and 0 <= clip[0] < len(patterns):
+                pt = patterns[clip[0]]
+                pname = pt.get("name") if isinstance(pt, dict) else None
+                if isinstance(pname, str) and pname:
+                    plan[row] = pname
+    row_mixer = {m[0]: m[2] for m in (proj.get("playlistTrackModes") or [])
+                 if isinstance(m, list) and len(m) >= 3
+                 and isinstance(m[0], int) and isinstance(m[2], int) and m[2] >= 0}
+    n_rows = _row_count(proj)
+    stored = _stored_names(proj)
+    applied, skipped, ops = [], [], []
+    for row in sorted(plan):
+        if row >= n_rows:
+            skipped.append({"track": row, "name": plan[row],
+                            "reason": "no such row in this project"})
+            continue
+        mixer = row_mixer.get(row)
+        if mixer is not None:
+            ops.append({"op": "replace", "path": f"/mixer/{mixer}/name",
+                        "value": plan[row]})
+        applied.append({"track": row, "name": plan[row],
+                        "target": f"mixer/{mixer}" if mixer is not None
+                        else "playlistTracks"})
+    if applied and not dry_run:
+        # the row's own name field wins over the mixer fallback in the UI --
+        # set both so the label is right no matter which one was shown before
+        names_arr = [[r, plan.get(r, stored.get(r, ("", False))[0]),
+                      stored.get(r, ("", False))[1]] for r in range(n_rows)]
+        ops.append({"op": "add", "path": "/playlistTracks", "value": names_arr})
+    if dry_run:
+        return {"dryRun": True, "applied": applied, "skipped": skipped,
+                "revision": meta["revision"]}
+    if not ops:
+        return {"applied": [], "skipped": skipped, "revision": meta["revision"],
+                "hint": "nothing to rename -- rows beyond the last row answer "
+                        "in skipped, or pass explicit names."}
+    result = _write("project.edit", {"patch": ops}, snapshot=True)
+    if isinstance(result, dict) and result.get("error"):
+        return result
+    return _cap(dict(result, applied=applied, skipped=skipped))
+
+
+@mcp.tool()
+def lynx_playlist_group(tracks: list[int] | None = None, name: str | None = None,
+                        ungroup: int | None = None) -> dict[str, Any]:
+    """Group Playlist rows into a folder with a mixer bus (or undo it) -- ONE atomic project.edit.
+
+    group: `tracks`=[1,2,3] puts those rows under a new header row at the
+    first of them and routes their mixer inserts through the first free
+    insert, named `name` (default "Group") -- LYNX' own group-bus layout:
+    children toMaster=false with the bus as their first send [bus, 1.0].
+    Clips and row names travel with their rows, other rows keep their order.
+    Selected rows must exist and be no folder member/header; no selection may
+    cut an existing folder in half.
+    ungroup=<header row> removes that folder: the header row itself
+    disappears (it holds no clips), children return to the Master. Every
+    guard answers BEFORE the write -- nothing is ever half-applied. The
+    read-before-write runs here. Reply: header, bus, moved [{from, to}],
+    revision."""
+    if (tracks is None) == (ungroup is None):
+        return {"error": "invalid",
+                "detail": "give tracks (to group) or ungroup (to undo) -- exactly one"}
+    if ungroup is not None and not isinstance(ungroup, int):
+        return {"error": "invalid", "detail": "ungroup must be a row index"}
+    folder = "Group"
+    if tracks is not None:
+        if not tracks or len(tracks) > 500 or any(not isinstance(t, int) for t in tracks):
+            return {"error": "invalid", "detail": "tracks needs 1-500 row indices"}
+        if len(set(tracks)) != len(tracks):
+            return {"error": "invalid", "detail": "tracks has duplicate rows"}
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                return {"error": "invalid", "detail": "name must be a non-empty string"}
+            folder = name.strip()
+    try:
+        proj, meta = _lynx().project_read_full(max_pages=SUMMARY_PAGES)
+        _fence.observe_snapshot(meta)
+    except Exception as exc:
+        return _fail(exc)
+
+    channels = proj.get("channels") or []
+    mixer = proj.get("mixer") or []
+    clips = proj.get("playlist") or []
+    n_rows = _row_count(proj)
+    if n_rows == 0 or not mixer:
+        return {"error": "invalid", "detail": "no playlist rows to group"}
+    if proj.get("playlistTrackNest"):
+        return {"error": "invalid",
+                "detail": "nested folders -- restructure playlistTrackNest via lynx_patch"}
+
+    modes: dict[int, list] = {}
+    for m in proj.get("playlistTrackModes") or []:
+        if isinstance(m, list) and len(m) == 4 and isinstance(m[0], int):
+            modes[m[0]] = m
+    flags: dict[int, list] = {}
+    for g in proj.get("playlistTrackGroups") or []:
+        if isinstance(g, list) and len(g) == 3 and isinstance(g[0], int):
+            flags[g[0]] = g
+
+    def insert_of(row: int) -> int | None:
+        """The mixer insert a row's audio flows through (its link, or its
+        channel's strip for pattern rows)."""
+        e = modes.get(row)
+        if e is None:
+            return None
+        if e[1] == "audio":
+            return e[2] if isinstance(e[2], int) and e[2] > 0 else None
+        ch = e[3]
+        if isinstance(ch, int) and 0 <= ch < len(channels) and isinstance(channels[ch], dict):
+            m2 = channels[ch].get("mixer")
+            return m2 if isinstance(m2, int) and m2 > 0 else None
+        return None
+
+    def entry(i: int) -> dict:
+        return mixer[i] if 0 <= i < len(mixer) and isinstance(mixer[i], dict) else {}
+
+    HEADER = -1
+    sel: set[int] = set()
+    children: list[int] = []
+    bus_h: int | None = None
+
+    def is_grouped(row: int) -> bool:
+        g = flags.get(row)
+        return bool(g and len(g) > 1 and g[1] == 1 and row > 0)
+
+    if tracks is not None:
+        sel = set(tracks)
+        first = min(tracks)
+        for r in tracks:
+            if not 0 <= r < n_rows:
+                return {"error": "invalid",
+                        "detail": f"row {r} does not exist (project has {n_rows} rows)"}
+            if is_grouped(r):
+                return {"error": "invalid",
+                        "detail": f"row {r} is already inside a folder"}
+            if is_grouped(r + 1):
+                return {"error": "invalid",
+                        "detail": f"row {r} is a folder header itself"}
+            if insert_of(r) is None:
+                return {"error": "invalid",
+                        "detail": f"row {r} has no mixer strip to route"}
+        # every existing folder (header + consecutive grouped rows) must stay
+        # in one piece -- a selection may only start before or end behind it
+        r = 1
+        while r < n_rows:
+            if is_grouped(r):
+                head, start = r - 1, r
+                while r < n_rows and is_grouped(r):
+                    r += 1
+                if head < first <= r - 1:
+                    return {"error": "invalid",
+                            "detail": f"the selection cuts the folder at row {head} "
+                                      f"(rows {start}-{r - 1})"}
+            else:
+                r += 1
+        new_rows: list[int] = ([r for r in range(first)] + [HEADER]
+                               + sorted(sel) + [r for r in range(first + 1, n_rows) if r not in sel])
+    else:
+        h = ungroup if ungroup is not None else 0
+        if not 0 <= h < n_rows:
+            return {"error": "invalid", "detail": f"row {h} does not exist"}
+        if is_grouped(h):
+            return {"error": "invalid", "detail": f"row {h} is inside a folder, not a header"}
+        children = [r for r in range(h + 1, n_rows) if is_grouped(r)]
+        until = h + 1
+        while until < n_rows and is_grouped(until):
+            until += 1
+        if not children or children != list(range(h + 1, until)):
+            return {"error": "invalid",
+                    "detail": f"row {h} is not a folder header with contiguous children"}
+        if any(isinstance(c, list) and len(c) >= 2 and c[1] == h for c in clips):
+            return {"error": "invalid",
+                    "detail": f"row {h} holds clips -- move them first (lynx_playlist_edit)"}
+        sel = set(children)
+        bus_h = insert_of(h)
+        new_rows = [r for r in range(n_rows) if r != h]
+
+    mapping = {r: i for i, r in enumerate(new_rows) if r != HEADER}
+    header_i = new_rows.index(HEADER) if tracks is not None else -1
+
+    # --- rewrite the row-indexed lists ------------------------------------------
+    new_clips = []
+    for c in clips:
+        if not isinstance(c, list) or len(c) < 2 or not isinstance(c[1], int) or c[1] not in mapping:
+            return {"error": "invalid", "detail": "cannot read the playlist clips"}
+        new_clips.append(list(c[:1]) + [mapping[c[1]]] + list(c[2:]))
+    new_modes = {}
+    for r, e in modes.items():
+        if r in mapping:
+            new_modes[mapping[r]] = [mapping[r]] + list(e[1:])
+    if tracks is not None:
+        new_modes[header_i] = [header_i, "audio", -1, -1]  # bus insert filled below
+    new_flags = {}
+    for r, g in flags.items():
+        if r in mapping:
+            new_flags[mapping[r]] = [mapping[r], g[1], g[2]]
+    for r in (sel if tracks is not None else children):
+        if tracks is not None:
+            new_flags[mapping[r]] = [mapping[r], 1, 0]
+        else:
+            new_flags.pop(mapping[r], None)
+    stored = _stored_names(proj)
+    new_tracks = []
+    for i, r in enumerate(new_rows):
+        if r == HEADER:
+            new_tracks.append([i, folder, False])
+        else:
+            nm, mt = stored.get(r, ("", False))
+            new_tracks.append([i, nm, mt])
+
+    # --- mixer routing ------------------------------------------------------------
+    ops: list[dict] = []
+    bus: int | None = None
+    if tracks is not None:
+        used = {insert_of(r) for r in range(n_rows)} | {0}
+        used |= {c.get("mixer") for c in channels if isinstance(c, dict)}
+        used.discard(None)
+        for i in range(1, len(mixer)):
+            if i not in used and not entry(i).get("sends") and not entry(i).get("toMaster"):
+                bus = i
+                break
+        if bus is None:
+            return {"error": "no_free_insert",
+                    "detail": "every mixer insert is in use -- free one (or route via lynx_patch)"}
+        new_modes[header_i][2] = bus
+        ops.append({"op": "replace", "path": f"/mixer/{bus}/name", "value": folder})
+        for m2 in dict.fromkeys(insert_of(r) for r in sel):
+            if m2 is None or m2 == bus:
+                continue
+            if entry(m2).get("toMaster") is False or entry(m2).get("sends"):
+                return {"error": "invalid",
+                        "detail": f"mixer {m2} is already routed to a bus -- ungroup first"}
+            ops.append({"op": "add", "path": f"/mixer/{m2}/toMaster", "value": False})
+            ops.append({"op": "add", "path": f"/mixer/{m2}/sends", "value": [[bus, 1.0]]})
+    else:
+        bus = bus_h
+        for m2 in dict.fromkeys(insert_of(r) for r in sel):
+            if m2 is None or m2 == bus:
+                continue
+            kept = [s for s in (entry(m2).get("sends") or [])
+                    if isinstance(s, list) and len(s) >= 1 and s[0] != bus]
+            ops.append({"op": "add", "path": f"/mixer/{m2}/sends", "value": kept})
+            if not kept and entry(m2).get("toMaster") is False:
+                ops.append({"op": "add", "path": f"/mixer/{m2}/toMaster", "value": True})
+
+    ops = ([{"op": "add", "path": "/playlist", "value": new_clips},
+            {"op": "add", "path": "/playlistTrackModes",
+             "value": [e for _, e in sorted(new_modes.items())]},
+            {"op": "add", "path": "/playlistTrackGroups",
+             "value": [g for _, g in sorted(new_flags.items()) if g[1] or g[2]]},
+            {"op": "add", "path": "/playlistTracks", "value": new_tracks}] + ops)
+
+    result = _write("project.edit", {"patch": ops}, snapshot=True)
+    if isinstance(result, dict) and result.get("error"):
+        return result
+    moved = [{"from": r, "to": mapping[r]} for r in sorted(sel) if r in mapping]
+    return _cap(dict(result, header=header_i if tracks is not None else ungroup,
+                     bus=bus, folder=folder, moved=moved))
+
+
 # --- Transport & history --------------------------------------------------------
 
 @mcp.tool()
@@ -770,3 +1101,64 @@ def lynx_export(format: str = "wav", sample_rate: int | None = None,
     elif not exists:
         r["detail"] = "LYNX reports success but the output file is missing"
     return r
+
+
+# --- Files (no op) --------------------------------------------------------------
+
+@mcp.tool()
+def lynx_project_create(out_dir: str | None = None, filename: str | None = None,
+                        audio_files: list[str] | None = None, bpm: float = 120.0,
+                        beats_per_bar: int = 4, overwrite: bool = False) -> dict[str, Any]:
+    """Write a new native .lynx project file (lynx-json/1) to disk.
+
+    The protocol has no project.new and no asset import, but LYNX opens
+    hand-written projects and repairs their audio clips on load -- so this
+    tool creates the file locally: empty project, or one audio track per
+    file in `audio_files` (an `audioClip` channel + audio playlist clip at
+    tick 0, length from the file header at `bpm`; wav/aif/flac measurable,
+    others answer `invalid`). The files stay in place and are streamed --
+    do not move them. The project's display name is the file stem.
+    out_dir (absolute, ~ allowed) defaults to the work folder; filename is a
+    plain stem (max 96 characters); together they give <file>.lynx. An
+    existing file answers `exists` unless overwrite=true. Nothing launches:
+    to open it in LYNX use the testhost CLI (see the skill) -- the server
+    itself never starts LYNX. Reply: file, tracks, bpm, clips[]."""
+    try:
+        target_dir = _dir_arg(out_dir)
+        stem = _name_arg(filename)
+    except ValueError as exc:
+        return {"error": "invalid", "detail": str(exc)}
+    target = target_dir / ((stem or "new-project") + ".lynx")
+    if target.exists() and not overwrite:
+        return {"error": "exists", "file": str(target),
+                "detail": "the project file is already there -- pick another "
+                          "filename or set overwrite=true (this never edits "
+                          "in place, it would replace the whole project)"}
+
+    files: list[Path] = []
+    for raw in (audio_files or []):
+        p = Path(str(raw)).expanduser()
+        if not p.is_absolute():
+            return {"error": "invalid",
+                    "detail": f"audio_files must be absolute paths: {raw}"}
+        if not p.is_file():
+            return {"error": "invalid", "detail": f"no such file: {p}"}
+        if p.suffix.lower() not in project.SAMPLE_EXTENSIONS:
+            return {"error": "invalid",
+                    "detail": f"not an audio file LYNX loads: {p.name} "
+                              f"({'|'.join(e[1:] for e in project.SAMPLE_EXTENSIONS)})"}
+        files.append(p)
+
+    try:
+        doc, clips = project.build_project(files, bpm=bpm, beats_per_bar=beats_per_bar)
+    except ValueError as exc:
+        return {"error": "invalid", "detail": str(exc)}
+
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:
+        return {"error": "invalid", "detail": f"cannot write: {exc}"}
+    return {"ok": True, "file": str(target), "project": target.stem,
+            "tracks": len(files), "bpm": float(doc["bpm"]),
+            "beatsPerBar": doc["beatsPerBar"], "clips": clips}
