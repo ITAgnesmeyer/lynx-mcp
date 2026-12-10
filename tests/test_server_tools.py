@@ -1,11 +1,11 @@
-"""M2-Tests: server.py Tool-Fläche gegen den Mock-Listener.
+"""M2 tests: the tool surface of server.py against the mock listener.
 
-Prüft die Sicherheits-Semantik, nicht das Wire-Format (das testet test_client):
-- Writes bekommen das Fence serverseitig eingesetzt; ohne frischen Read kein Request
-- Read-Ops werden die expected*-Felder NICHT mitgeschickt (LYNX lehnt sie ab)
-- project.edit verlangt einen echten Snapshot aus dem letzten Vollread
-- Parameter-/Playlist-/Control-Guards stoppen ungültige Aufrufe vor dem Socket
-- lynx_export: Snapshot -> .lynx -> Pseudo-LYNX-Prozess (Report-Parsing)
+Checks the security semantics, not the wire format (test_client covers that):
+- writes get the fence filled in server-side; no request without a fresh read
+- read ops must NOT send the expected* fields (LYNX rejects them)
+- project.edit demands a real snapshot from the last full read
+- parameter, playlist and control guards stop invalid calls before the socket
+- lynx_export: snapshot -> .lynx -> pseudo-LYNX process (report parsing)
 """
 
 import json
@@ -30,7 +30,7 @@ def mock(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_client", client.LynxClient(
         client.default_discovery_path()))
     monkeypatch.setattr(server, "_fence", fence.Fence())
-    # Fast alle Ops antworten mit identität + leeren Zusatzfeldern
+    # Almost every op replies with identity plus empty extra fields
     m.respond("status", dict(TRIPLE))
     m.respond("api.describe", dict(TRIPLE, operations=["status"], capabilities={}))
     m.respond("session.inspect", dict(TRIPLE, channels=[], mixer=[], patterns=[]))
@@ -80,10 +80,10 @@ def test_read_ops_never_carry_fence_fields(mock):
 
 def test_changed_error_stales_fence_and_blocks_writes(mock):
     server.lynx_status()
-    mock.error("mixer.set", "Projekt geändert", "changed")
+    mock.error("mixer.set", "project changed", "changed")
     r = server.lynx_mixer_set(0, volume=0.5)
     assert r["error"] == "changed"
-    r = server.lynx_channel_set(1, muted=True)   # naechster Write ohne neuen Read
+    r = server.lynx_channel_set(1, muted=True)   # next write without a new read
     assert r["error"] == "stale_fence"
 
 
@@ -91,7 +91,7 @@ def test_control_tools_need_at_least_one_value(mock):
     server.lynx_status()
     assert server.lynx_mixer_set(0)["error"] == "invalid"
     assert server.lynx_channel_set(2)["error"] == "invalid"
-    assert mock.requests[-1]["op"] == "status"   # keine Requests durch Guards
+    assert mock.requests[-1]["op"] == "status"   # no requests from the guards
 
 
 def test_plugin_parameters_validates_before_wire(mock):
@@ -113,7 +113,7 @@ def test_playlist_edit_count_guard(mock):
 
 
 def test_patch_needs_snapshot_from_full_read(mock):
-    server.lynx_status()                      # Fence frisch, aber kein Snapshot
+    server.lynx_status()                      # Fence frisch, # fence fresh, but no snapshot
     r = server.lynx_patch([{"op": "replace", "path": "/bpm", "value": 140}])
     assert r["error"] == "no_snapshot"
     doc = json.dumps({"bpm": 130.0}).encode()
@@ -123,12 +123,12 @@ def test_patch_needs_snapshot_from_full_read(mock):
     assert server.lynx_patch([{"op": "test", "path": "/bpm", "value": 130.0}]) == dict(TRIPLE)
     args = _last(mock, "project.edit")
     assert args["snapshotId"] == "snap-mock-1"
-    # Snapshot ist verbraucht: zweiter Patch ohne neuen Read -> no_snapshot
+    # snapshot is consumed: a second patch without a new read -> no_snapshot
     assert server.lynx_patch([{"op": "test", "path": "/x", "value": 1}])["error"] == "no_snapshot"
 
 
 def test_transport_stop_works_without_fresh_fence(mock):
-    r = server.lynx_transport("stop")          # nie ein Read zuvor
+    r = server.lynx_transport("stop")          # no read before this
     assert "error" not in r
     assert _last(mock, "transport.stop") == {}
     assert r["revision"] == 7
@@ -160,7 +160,7 @@ def test_summary_sets_fence_and_snapshot_together(mock):
     assert r["collections"]["patterns"]["count"] == 2
     assert r["fence"]["revision"] == 7
     assert server._fence.state.snapshot_id == "snap-mock-1"
-    # Write nach summary: Fence-Felder kommen automatisch mit
+    # write after a summary read: the fence fields come along automatically
     server.lynx_pattern_create(name="C")
     args = _last(mock, "pattern.create")
     assert args["expectedRevision"] == 7 and args["name"] == "C"
@@ -174,12 +174,12 @@ def test_large_reply_is_capped_not_dumped(mock):
 
 
 def test_out_dir_prefers_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("LYNX_MCP_OUT_DIR", str(tmp_path / "woanders"))
-    assert server.out_dir() == tmp_path / "woanders"
+    monkeypatch.setenv("LYNX_MCP_OUT_DIR", str(tmp_path / "elsewhere"))
+    assert server.out_dir() == tmp_path / "elsewhere"
 
 
 def test_out_dir_falls_back_to_localappdata_outside_checkout(tmp_path, monkeypatch):
-    # simuliere einen uvx-Lauf: Lynx_mcp in site-packages ohne pyproject.toml
+    # simulate a uvx run: Lynx_mcp in site-packages without a pyproject.toml
     monkeypatch.delenv("LYNX_MCP_OUT_DIR", raising=False)
     monkeypatch.setattr(server, "__file__",
                         str(tmp_path / "site-packages" / "lynx_mcp" / "server.py"))
@@ -187,18 +187,18 @@ def test_out_dir_falls_back_to_localappdata_outside_checkout(tmp_path, monkeypat
     assert server.out_dir() == tmp_path / "lap" / "lynx-mcp" / "out"
 
 
-# --- lynx_export: Kette ohne echtes LYNX (Pseudo-Prozess) ---------------------
+# --- lynx_export: chain without a real LYNX (pseudo process) -----------------
 
 class _Proc:
     def __init__(self, returncode): self.returncode = returncode
 
 
-_REAL_RUN = subprocess.run   # client._info() prüft die Listener-PID via tasklist
+_REAL_RUN = subprocess.run   # client._info() checks the listener pid through tasklist
 
 
 def _export_only(fake):
-    """Patch für subprocess.run: LYNX-Aufrufe ans Fake, alles echte (tasklist)
-    bleibt beim echten Runner."""
+    """Patch for subprocess.run: LYNX calls go to the fake, everything real
+    (such as tasklist) keeps using the real runner."""
     def run(args, **kw):
         if len(args) > 1 and args[1] == "--export":
             return fake(args, **kw)
@@ -219,7 +219,7 @@ def test_export_format_guard_before_any_io(mock, tmp_path, monkeypatch):
     monkeypatch.setattr(server.testhost, "_exe_path", lambda cli=None: None)
     r = server.lynx_export("mp4")
     assert r["error"] == "invalid"
-    assert mock.requests == []           # nichts gegangen raus — weder Read noch Prozess
+    assert mock.requests == []           # nothing went out, neither a read nor a process
 
 
 def test_export_success_chain(mock, tmp_path, monkeypatch):
@@ -240,7 +240,7 @@ def test_export_success_chain(mock, tmp_path, monkeypatch):
     assert r["ok"] is True and r["format"] == "wav"
     assert r["seconds"] == 3.25 and r["peak"] == 0.5
     assert Path(r["file"]).is_file()
-    # aufgerufen mit: exe --export <natives .lynx> <out.wav>
+    # called as: exe --export <native .lynx> <out.wav>
     args = seen["args"]
     assert args[1] == "--export" and args[2].endswith(".lynx") and args[3].endswith(".wav")
     assert json.loads(Path(args[2]).read_text(encoding="utf-8"))["bpm"] == 120.0
@@ -251,7 +251,7 @@ def test_export_silent_render_reports_reason(mock, tmp_path, monkeypatch):
 
     def fake_run(args, **kw):
         out = Path(args[3])
-        out.write_bytes(b"RIFF-dummy")            # Datei existiert, ist aber stumm
+        out.write_bytes(b"RIFF-dummy")            # file exists but is silent
         Path(str(out) + ".txt").write_text(
             "peak=0\nsong_seconds=6.23\nresult=ERROR the render is silent"
             " (its peak stays below -60 dBFS)\n", encoding="utf-8")
@@ -261,7 +261,7 @@ def test_export_silent_render_reports_reason(mock, tmp_path, monkeypatch):
     mock.respond("project.read", make_read_pages(doc, page_size=64))
     r = server.lynx_export("wav")
     assert r["ok"] is False and r["silent"] is True
-    assert "silent" in r["detail"] and r["file"]            # Pfad bleibt nutzbar
+    assert "silent" in r["detail"] and r["file"]            # the path stays usable
 
 
 def test_export_no_exe_after_read(mock, tmp_path, monkeypatch):
@@ -303,10 +303,10 @@ def test_export_range_crops_snapshot(mock, tmp_path, monkeypatch):
     doc = json.dumps({
         "bpm": 130.0,
         "playlist": [
-            [0, 0, 0, 526850, 0, 1, 5],      # audio: ueber beide Raender
-            [1, 5, 2000, 1000, 0, 0, 0],     # pattern: ganz im Bereich
-            [0, 1, 9000, 500, 0, 0, 0],      # pattern: hinter end
-            [0, 2, 500, 700, 0, 0, 0],       # audio: ueber start
+            [0, 0, 0, 526850, 0, 1, 5],      # audio: over both edges
+            [1, 5, 2000, 1000, 0, 0, 0],     # pattern: fully inside the range
+            [0, 1, 9000, 500, 0, 0, 0],      # pattern: behind end
+            [0, 2, 500, 700, 0, 0, 0],       # audio: over start
         ],
         "automations": [{"name": "A", "points": [[0, 0.5], [1500, 0.7],
                                                  [8000, 0.2]]}],
@@ -317,8 +317,8 @@ def test_export_range_crops_snapshot(mock, tmp_path, monkeypatch):
     assert "1000x5000" in r["file"]
     pl = seen["project"]["playlist"]
     assert pl[0] == [0, 0, 0, 4000, 1000, 1, 5]          # gekuerzt, offset folgt
-    assert pl[1] == [1, 5, 1000, 1000, 0, 0, 0]          # nach vorn geschoben
-    assert pl[2] == [0, 2, 0, 200, 500, 0, 0]            # Vorderkante beschnitten
+    assert pl[1] == [1, 5, 1000, 1000, 0, 0, 0]          # pushed forward
+    assert pl[2] == [0, 2, 0, 200, 500, 0, 0]            # front edge trimmed
     assert seen["project"]["automations"][0]["points"] == [[500, 0.7]]
 
 
@@ -337,7 +337,7 @@ def test_export_range_start_only(mock, tmp_path, monkeypatch):
     mock.respond("project.read", make_read_pages(doc, page_size=64))
     r = server.lynx_export("wav", start_ticks=1200)
     assert r["ok"] is True and r["range"] == [1200, None]
-    assert r["seconds"] == 0.5 or r["seconds"] is None   # Report ohne song_seconds
+    assert r["seconds"] == 0.5 or r["seconds"] is None   # report without song_seconds
 
 
 def test_export_empty_range_needs_no_process(mock, tmp_path, monkeypatch):
@@ -356,7 +356,7 @@ def test_export_range_validation_before_io(mock):
     assert r["error"] == "invalid" and mock.requests == []
 
 
-# --- lynx_export/lynx_snapshot: Zielordner als Parameter ------------------------
+# --- lynx_export/lynx_snapshot: target folder as a parameter ------------------------
 
 def _ok_fake(seen=None):
     def fake_run(args, **kw):
@@ -375,22 +375,22 @@ def test_export_out_dir_target_gets_only_audio(mock, tmp_path, monkeypatch):
     doc = _export_env(tmp_path, monkeypatch)      # work = tmp/out
     monkeypatch.setattr(server.subprocess, "run", _export_only(_ok_fake()))
     mock.respond("project.read", make_read_pages(doc, page_size=64))
-    ziel = tmp_path / "musik"
-    r = server.lynx_export("wav", out_dir=str(ziel), filename="hoerprobe")
+    target = tmp_path / "music"
+    r = server.lynx_export("wav", out_dir=str(target), filename="preview")
     assert r["ok"] is True
-    assert Path(r["file"]) == ziel / "hoerprobe.wav"
-    assert list(ziel.iterdir()) == [ziel / "hoerprobe.wav"]  # Report umgezogen
+    assert Path(r["file"]) == target / "preview.wav"
+    assert list(target.iterdir()) == [target / "preview.wav"]  # report moved along
     assert any(p.name.endswith(".wav.txt") for p in (tmp_path / "out").iterdir())
     assert any(p.suffix == ".lynx" for p in (tmp_path / "out").iterdir())
 
 
 def test_export_out_dir_relative_rejected_before_io(mock):
-    r = server.lynx_export("wav", out_dir="musik/ziel")
+    r = server.lynx_export("wav", out_dir="music/target")
     assert r["error"] == "invalid" and mock.requests == []
 
 
 def test_export_filename_with_path_rejected(mock):
-    r = server.lynx_export("wav", filename="ordner/hoerprobe")
+    r = server.lynx_export("wav", filename="folder/preview")
     assert r["error"] == "invalid" and mock.requests == []
     r = server.lynx_export("wav", filename="a..b")
     assert r["error"] == "invalid" and mock.requests == []
@@ -402,5 +402,5 @@ def test_snapshot_out_dir_param(mock, tmp_path):
     r = server.lynx_snapshot(out_dir=str(tmp_path / "snap"))
     assert Path(r["path"]).parent == tmp_path / "snap"
     assert (tmp_path / "snap").is_dir()
-    r = server.lynx_snapshot(out_dir="relativ")
+    r = server.lynx_snapshot(out_dir="relative")
     assert r["error"] == "invalid"

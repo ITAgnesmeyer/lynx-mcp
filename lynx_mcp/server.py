@@ -1,14 +1,14 @@
-"""MCP-Tool-Fläche (stdio) — vollständige lynx-control/1-Oberfläche.
+"""MCP tool surface (stdio) -- the complete lynx-control/1 interface.
 
-Alle 29 Ops des Build 0.1.31.1 sind abgedeckt (per Live-Probing verifiziert,
-Nov 2026). Regeln aus der Protokoll-Doku, die die Tool-Schemas transportieren:
-Schreiboperationen erfordern gestopptes Playback und ein frisches Fence-Tripel
-(projectId/epoch/revision — wird serverseitig gesetzt, nie vom Caller);
-`uncertain`-Fehler niemals automatisch wiederholen; nach strukturellem Change
-immer neu lesen; Patches ändern keine Assets/Pfade/Plugin-States (Allowlist).
+All 29 ops of build 0.1.31.1 are covered (verified by live probing,
+Nov 2026). Rules from the protocol docs, which the tool schemas carry:
+Write operations require stopped playback and a fresh fence triple
+(projectId/epoch/revision -- set server-side, never by the caller);
+never automatically repeat an `uncertain` error; after a structural change
+always read again; patches never touch assets/paths/plugin states (allowlist).
 
-Token-Disziplin: Discovery wird nur im client gelesen; das Token erscheint in
-keiner Antwort, keinem Log, keinem Schema. stdout gehört dem MCP-Protokoll.
+Token discipline: discovery is only read inside the client; the token appears in
+no response, no log, no schema. stdout belongs to the MCP protocol.
 """
 
 from __future__ import annotations
@@ -25,15 +25,15 @@ from mcp.server.mcpserver import MCPServer
 
 from . import __version__, client, fence, summarize, testhost
 
-MAX_REPLY_CHARS = 200_000     # Tool-Antworten gekürzt (~200 KiB, PLAN §4)
-SUMMARY_PAGES = 16            # <= 16 Seiten à 32 KiB pro summary-Read
+MAX_REPLY_CHARS = 200_000     # tool replies are capped (~200 KiB, PLAN sec. 4)
+SUMMARY_PAGES = 16            # <= 16 pages of 32 KiB per summary read
 NOTE_WARN = 2000
 
 
 def out_dir() -> Path:
-    """Ziel für lynx_snapshot: LYNX_MCP_OUT_DIR > out/ im Repo (Dev-Checkout)
-    > %LOCALAPPDATA%\\lynx-mcp\\out (installierter Lauf, z. B. via uvx — dort
-    wäre das Paketverzeichnis flüchtig/schreibgeschützt)."""
+    """Target for lynx_snapshot: LYNX_MCP_OUT_DIR > out/ in the repo (dev checkout)
+    %LOCALAPPDATA%\\lynx-mcp\\out (installed run, e.g. via uvx -- there
+    the package directory would be ephemeral/read-only)."""
     env = os.environ.get("LYNX_MCP_OUT_DIR")
     if env:
         return Path(env)
@@ -45,28 +45,28 @@ def out_dir() -> Path:
 
 
 def _dir_arg(p: str | None) -> Path:
-    """Optionaler Zielordner aus einem Tool-Parameter: explizit statt
-    festgeschrieben, damit Pfad-Richtlinien des Agenten hier greifen können.
-    None/leer = Standard (out_dir()). Absolutpflicht, ~ wird expandiert."""
+    """Optional target folder from a tool parameter: explicit instead of
+    hard-coded, so that the agent path policies can take effect here.
+    None/empty = default (out_dir()). Must be absolute, ~ is expanded."""
     if p is None or not str(p).strip():
         return out_dir()
     d = Path(str(p)).expanduser()
     if not d.is_absolute():
-        raise ValueError("out_dir muss absolut angegeben werden "
-                         "(z. B. D:\\musik\\projekt)")
+        raise ValueError("out_dir must be given as an absolute path "
+                         "(for example D:\\music\\project)")
     return d
 
 
 def _name_arg(s: str | None) -> str | None:
-    """Dateistempel ohne Pfad und ohne Endung; None = Auto-Name.
-    Separatoren, '..', Kontrollzeichen und Längen > 96 sind raus."""
+    """File stem without path and without extension; None = automatic name.
+    Separators, '..', control characters and lengths > 96 are rejected."""
     if s is None or not str(s).strip():
         return None
     stem = str(s).strip()
     if ".." in stem or re.search(r'[\\/:*?"<>|\x00-\x1f]', stem) \
             or len(stem) > 96:
-        raise ValueError("filename nur als reiner Name ohne Pfad "
-                         "(max 96 Zeichen)")
+        raise ValueError("filename must be a plain name without a path "
+                         "(max 96 characters)")
     return stem
 
 _fence = fence.Fence()
@@ -76,7 +76,7 @@ mcp = MCPServer("lynx-mcp", version=__version__)
 
 
 def run(discovery_path: Path | None = None) -> None:
-    """Startet den MCP-Server über stdio (blockierend)."""
+    """Starts the MCP server over stdio (blocking)."""
     global _client
     if discovery_path is not None:
         _client = client.LynxClient(discovery_path)
@@ -90,18 +90,18 @@ def _lynx() -> client.LynxClient:
     return _client
 
 
-# --- Fehler-Mapping (lesbar, ohne Token) --------------------------------------
+# --- Error mapping (readable, without tokens) ---------------------------------
 
 def _fail(exc: Exception) -> dict[str, Any]:
     if isinstance(exc, client.LynxError):
         if exc.code == "changed":
             _fence.mark_stale("changed")
-            detail = (f"{exc}. Projekt hat sich seit dem letzten Read geändert — "
-                      "Zustand mit lynx_status oder lynx_read (scope=summary) "
-                      "erneuern, dann neu planen.")
+            detail = (f"{exc}. The project changed since the last read -- "
+                      "refresh the state with lynx_status or lynx_read (scope=summary), "
+                      "then plan again.")
         elif exc.code == "busy":
-            detail = (f"{exc}. LYNX ist beschäftigt (Playback/Aufnahme?) — "
-                      "lynx_transport action=stop oder abwarten.")
+            detail = (f"{exc}. LYNX is busy (playback/recording?) -- "
+                      "use lynx_transport action=stop or wait.")
         else:
             detail = str(exc)
         return {"error": exc.code, "detail": detail, "uncertain": exc.uncertain}
@@ -113,9 +113,9 @@ def _fail(exc: Exception) -> dict[str, Any]:
 
 
 def _read(op: str, args: dict | None = None) -> Any:
-    """Read-Op; frische Fence-Felder aus der Antwort werden beobachtet.
+    """Read op; fresh fence fields from the reply are observed.
 
-    Read-Ops lehnen expected*-Felder ab ('Unknown field') — hier nie mitsenden.
+    Read ops reject expected* fields ('Unknown field') -- never send them here.
     """
     try:
         result = _lynx().request(op, args)
@@ -128,7 +128,7 @@ def _read(op: str, args: dict | None = None) -> Any:
 
 
 def _write(op: str, args: dict, snapshot: bool = False) -> Any:
-    """Schreib-Op mit serverseitig gesetzten Fence-Feldern (Read-before-Write)."""
+    """Write op with fence fields set server-side (read-before-write)."""
     try:
         _fence.require_fresh(op)
         guarded = dict(args)
@@ -141,15 +141,15 @@ def _write(op: str, args: dict, snapshot: bool = False) -> Any:
             snap = _fence.take_snapshot()
             if snap is None:
                 return {"error": "no_snapshot",
-                        "detail": "project.edit braucht einen frischen Vollread: "
-                                  "zuerst lynx_read scope=summary oder lynx_snapshot."}
+                        "detail": "project.edit needs a fresh full read: "
+                                  "run lynx_read scope=summary or lynx_snapshot first."}
             guarded.update(snap)
         result = _lynx().request(op, guarded)
         _fence.observe(project_id=result.get("projectId"),
                        control_epoch=result.get("controlEpoch"),
                        revision=result.get("revision"))
-        # Snapshots sind nach jedem Write verbraucht (jede Change-Transaktion
-        # invalidiert alte Snapshots); observe() ignoriert None, also explizit.
+        # Snapshots are spent after every write (every change transaction
+        # invalidates old snapshots); observe() ignores None, so clear it explicitly.
         _fence.state.snapshot_id = None
         _fence.state.document_hash = None
         return _cap(result)
@@ -160,7 +160,7 @@ def _write(op: str, args: dict, snapshot: bool = False) -> Any:
 
 
 def _cap(obj: Any) -> Any:
-    """Antworten auf ~200 KiB begrenzen, sonst Kontext-Flut (PLAN §4)."""
+    """Cap replies at ~200 KiB, otherwise the context floods (PLAN sec. 4)."""
     try:
         text = json.dumps(obj, ensure_ascii=False)
     except (TypeError, ValueError):
@@ -168,86 +168,86 @@ def _cap(obj: Any) -> Any:
     if len(text) <= MAX_REPLY_CHARS:
         return obj
     return {"truncated": True, "sizeBytes": len(text.encode("utf-8")),
-            "hint": "Antwort zu groß für den Kontext — lynx_snapshot schreibt das "
-                    "Komplette auf Disk, oder paginiert lesen (offset/limit)."}
+            "hint": "Reply too large for the context -- lynx_snapshot writes "
+                    "whole thing to disk, or read it paginated (offset/limit)."}
 
 
 def _clean(**pairs: Any) -> dict[str, Any]:
-    """Args-Dict ohne None-Werte (LYNX meldet 'Unknown field' bei null-Fields)."""
+    """Args dict without None values (LYNX reports 'Unknown field' for null fields)."""
     return {k: v for k, v in pairs.items() if v is not None}
 
 
-# --- Observieren ---------------------------------------------------------------
+# --- Observing -----------------------------------------------------------------
 
 @mcp.tool()
 def lynx_describe() -> dict[str, Any]:
-    """Ops/Capabilities/Limits dieser Instanz (api.describe).
+    """Ops/capabilities/limits of this instance (api.describe).
 
-    Autoritative Quelle dafür, welche Ops dieser Build hat. Funktioniert ohne
-    laufendes LYNX mit freundlichem 'not_running'-Status."""
+    Authoritative source for which ops this build has. Works without
+    a running LYNX, with a friendly 'not_running' status."""
     return _read("api.describe")
 
 
 @mcp.tool()
 def lynx_status() -> dict[str, Any]:
-    """Identität, revision, Tempo, Meter, Transport, Position, Counts (status).
+    """Identity, revision, tempo, meter, transport, position, counts (status).
 
-    Günstigster Weg, das Fence (projectId/epoch/revision) aufzufrischen —
-    vor jedem Write-Plan zuerst hiermit oder lynx_read den Zustand prüfen."""
+    Cheapest way to refresh the fence (projectId/epoch/revision) -- check the
+    state with this or lynx_read before planning any write."""
     return _read("status")
 
 
 @mcp.tool()
 def lynx_session() -> dict[str, Any]:
-    """Bounded Übersicht: Projektname/pfad, Channels, Mixer, Patterns,
-    Playlist-Clips, Transport, canUndo/canRedo (session.inspect).
+    """Bounded overview: project name/path, channels, mixer, patterns,
+    playlist clips, transport, canUndo/canRedo (session.inspect).
 
-    Deutlich billiger als ein Vollread; Channels/Mixer-Einträge liefern die
-    index-Werte für die .set-Tools."""
+    Far cheaper than a full read; the channel/mixer entries supply the
+    index values for the .set tools."""
     return _read("session.inspect")
 
 
 @mcp.tool()
 def lynx_changes(from_revision: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """Bounded Polling-Feed von Revisionsänderungen, max 128 (changes).
+    """Bounded polling feed of revision changes, max 128 (changes).
 
-    gap:true heißt: Änderungen außerhalb des Puffers — vor weiteren
-    Schlüssen Vollread (lynx_read scope=summary). Kein Push-Abo."""
+    gap:true means: changes outside the buffer -- before drawing further
+    conclusions do a full read (lynx_read scope=summary). No push subscription."""
     if from_revision is None:
         if _fence.state.revision is None:
             return {"error": "stale_fence",
-                    "detail": "Ohne from_revision braucht es einen bekannten "
-                              "Zustand: erst lynx_status aufrufen."}
+                    "detail": "Without from_revision a known state is needed: "
+                              "call lynx_status first."}
         from_revision = _fence.state.revision
     result = _read("changes", _clean(fromRevision=from_revision,
                                      limit=min(int(limit), 128) if limit else None))
     if isinstance(result, dict) and result.get("gap"):
         _fence.mark_stale("changes-gap")
-        result = dict(result, hint="gap — Vollread nötig (lynx_read scope=summary)")
+        result = dict(result, hint="gap -- full read needed (lynx_read scope=summary)")
     return result
 
 
 @mcp.tool()
 def lynx_device_state() -> dict[str, Any]:
-    """deviceStateHash über Channel-/Mixer-/Nested-Geräte-State (device.state).
+    """deviceStateHash over channel/mixer/nested device state (device.state).
 
-    Vendor-GUIs können opaque State ohne Revision ändern — zusätzlich zu
-    revisions prüfen. Erfordert gestopptes Playback/Recording."""
+    Vendor GUIs can change opaque state without a revision -- check it besides
+    revisions. Requires stopped playback/recording."""
     return _read("device.state")
 
 
-# --- Lesen -----------------------------------------------------------------------
+# --- Reading ---------------------------------------------------------------------
 
 @mcp.tool()
 def lynx_read(scope: str = "summary", pattern_index: int | None = None,
               pattern_id: str | None = None, offset: int | None = None,
               limit: int | None = None) -> dict[str, Any]:
-    """Projektzustand kontextsparsam lesen.
+    """Read the project state without flooding the context.
 
-    scope=summary (Default): interner Vollread, Kurzfassung + Fence fürs
-    Write-Gedächtnis. pattern_notes: paginierte Notes (vor replace_notes
-    immer ALLE leerend lesen!). playlist: Clips/Tracks einer Anordnung.
-    Rohe Voll-JSON-Seiten gibt bewusst nur lynx_snapshot auf Disk."""
+    scope=summary (default): an internal full read, digest plus the fence for
+    the write memory. pattern_notes: paginated notes (before replace_notes
+    always read ALL of them to the end!). playlist: clips/tracks of an arrangement.
+    Raw full JSON pages deliberately only go to disk via lynx_snapshot."""
     try:
         if scope == "summary":
             project, meta = _lynx().project_read_full(max_pages=SUMMARY_PAGES)
@@ -265,7 +265,7 @@ def lynx_read(scope: str = "summary", pattern_index: int | None = None,
         if scope == "session":
             return _read("session.inspect")
         return {"error": "invalid",
-                "detail": f"unbekannter scope {scope!r} "
+                "detail": f"unknown scope {scope!r} "
                           "(summary|pattern_notes|playlist|session)"}
     except Exception as exc:
         return _fail(exc)
@@ -274,14 +274,14 @@ def lynx_read(scope: str = "summary", pattern_index: int | None = None,
 @mcp.tool()
 def lynx_snapshot(max_pages: int = 2048,
                   out_dir: str | None = None) -> dict[str, Any]:
-    """Komplettes Projekt-JSON auf Disk statt in den Kontext.
+    """Complete project JSON to disk instead of into the context.
 
-    Ziel: out_dir (absolut, ~ erlaubt) oder Standard — Env LYNX_MCP_OUT_DIR,
-    sonst out/ neben dem Repo (Dev) bzw. %LOCALAPPDATA%\\lynx-mcp\\out.
-    Expliziter Zielordner statt festgeschriebener Pfade, damit
-    Agenten-Richtlinien den Schreibpfad prüfen können. Gibt Pfad +
-    documentHash + Fence zurück; Basis für große lynx_patch-Pläne.
-    Erfordert gestopptes Playback; Snapshot max 64 MiB, 4 behaltene Snapshots."""
+    Target: out_dir (absolute, ~ allowed) or the default -- env LYNX_MCP_OUT_DIR,
+    otherwise out/ next to the repo (dev) or %LOCALAPPDATA%\\lynx-mcp\\out.
+    An explicit target folder instead of hard-coded paths, so that the
+    agent policies can check the write path. Returns path +
+    documentHash + fence; the basis for large lynx_patch plans.
+    Requires stopped playback; snapshot max 64 MiB, 4 retained snapshots."""
     try:
         odir = _dir_arg(out_dir)
     except ValueError as exc:
@@ -297,18 +297,18 @@ def lynx_snapshot(max_pages: int = 2048,
         return {"path": str(path), "bytes": path.stat().st_size,
                 "documentHash": meta["documentHash"],
                 "revision": meta["revision"],
-                "hint": "Patch gegen dieses snapshot planen (lynx_patch)."}
+                "hint": "Plan the patch against this snapshot (lynx_patch)."}
     except Exception as exc:
         return _fail(exc)
 
 
 @mcp.tool()
 def lynx_catalog(kind: str, offset: int = 0, limit: int | None = None) -> dict[str, Any]:
-    """Instrument-/Effekt-Kataloge (instrument.catalog | effect.catalog).
+    """Instrument/effect catalogs (instrument.catalog | effect.catalog).
 
-    IDs sind opaque Strings ('lynx:gen:Kick', 'native:0', 'plugin:VST-…') und
-    werden channel.create / instrument.replace / effect.load übergeben.
-    Paginiert über offset; count = Gesamtzahl."""
+    IDs are opaque strings ('lynx:gen:Kick', 'native:0', 'plugin:VST-...') and
+    are passed to channel.create / instrument.replace / effect.load.
+    Paginated via offset; count = total number."""
     op = {"instruments": "instrument.catalog", "effects": "effect.catalog"}.get(kind)
     if op is None:
         return {"error": "invalid", "detail": "kind: instruments|effects"}
@@ -317,70 +317,70 @@ def lynx_catalog(kind: str, offset: int = 0, limit: int | None = None) -> dict[s
 
 @mcp.tool()
 def lynx_plugin_inspect(target: dict | None = None) -> dict[str, Any]:
-    """Hosted-Parameter lesend (plugin.inspect): ohne target alle Geräte,
-    mit target {kind:'instrument',channelIndex} oder
-    {kind:'effect',mixerIndex,effectIndex} die Parameter einzeln.
+    """Read hosted parameters (plugin.inspect): without target all devices,
+    with target {kind:'instrument',channelIndex} or
+    {kind:'effect',mixerIndex,effectIndex} the parameters one by one.
 
-    Werte sind normalisiert 0..1; displayValue/label nennen die Natubeinheiten.
-    target liefert exakt die Struktur für lynx_plugin_parameters."""
+    Values are normalised 0..1; displayValue/label give the native units.
+    target returns exactly the structure for lynx_plugin_parameters."""
     return _read("plugin.inspect", target and {"target": target} or {})
 
 
-# --- Dokument-Patch ----------------------------------------------------------------
+# --- Document patch ----------------------------------------------------------------
 
 @mcp.tool()
 def lynx_patch(patch: list[dict]) -> dict[str, Any]:
-    """Atomare Projekt-Änderung via JSON Patch (RFC 6902, 1–128 Ops) = EIN Undo.
+    """Atomic project change via JSON Patch (RFC 6902, 1-128 ops) = ONE undo.
 
-    Nur test/add/replace/remove; Paths als JSON Pointer. Fence und
-    snapshotId/documentHash werden serverseitig aus dem letzten Vollread
-    gesetzt ( erst lynx_read scope=summary oder lynx_snapshot!).
-    Arrays/Referenzen sind literal — abhängige Indizes in derselben
-    Transaktion führen; für Struktur-Actions die typisierten Tools vorziehen.
-    Assets/Pfade/Plugin-States sind schreibgeschützt (Allowlist).
-    Nach Erfolg immer neu lesen."""
+    Only test/add/replace/remove; paths as JSON pointers. The fence and
+    snapshotId/documentHash are set server-side from the last full read
+    (so run lynx_read scope=summary or lynx_snapshot first!).
+    Arrays/references are literal -- carry dependent indices in the same
+    transaction; prefer the typed tools for structural actions.
+    Assets/paths/plugin states are read-only (allowlist).
+    After success always read again."""
     if not (1 <= len(patch) <= 128):
-        return {"error": "invalid", "detail": "patch braucht 1–128 Ops"}
+        return {"error": "invalid", "detail": "patch needs 1-128 ops"}
     return _write("project.edit", {"patch": patch}, snapshot=True)
 
 
-# --- Typisierte Schreib-Tools -------------------------------------------------------
+# --- Typed write tools --------------------------------------------------------------
 
 @mcp.tool()
 def lynx_tempo_set(bpm: float) -> dict[str, Any]:
-    """Song-Tempo in BPM setzen (tempo.set). Gleicher Wert = No-op ohne Undo."""
+    """Set the song tempo in BPM (tempo.set). Same value = no-op without undo."""
     return _write("tempo.set", {"bpm": float(bpm)})
 
 
 @mcp.tool()
 def lynx_pattern_create(index: int | None = None, name: str | None = None,
                         length_ticks: int | None = None) -> dict[str, Any]:
-    """Neues Pattern anlegen (pattern.create): append oder an index 0..count.
+    """Create a new pattern (pattern.create): append or at index 0..count.
 
-    name defaultet auf 'Pattern N'; lengthTicks 0 = folgt den Notes.
-    Ergebnis: index/patternId/name/lengthTicks/patternCount — Index-Felder
-    für Folge-Tools liefern."""
+    name defaults to 'Pattern N'; lengthTicks 0 = follows the notes.
+    Result: index/patternId/name/lengthTicks/patternCount -- delivers the
+    index fields for the follow-up tools."""
     return _write("pattern.create", _clean(index=index, name=name,
                                            lengthTicks=length_ticks))
 
 
 @mcp.tool()
 def lynx_pattern_clone(index: int, name: str | None = None) -> dict[str, Any]:
-    """Kopie eines Patterns direkt danach (pattern.clone).
+    """Copy of a pattern directly after it (pattern.clone).
 
-    Notes, Expression, Events, Marker, Loops und Farbe bleiben erhalten;
-    neue Pattern-ID. Original existieren muss (index aus lynx_session)."""
+    Notes, expression, events, markers, loops and colour are preserved;
+    new pattern ID. The original must exist (index from lynx_session)."""
     return _write("pattern.clone", _clean(index=index, name=name))
 
 
 @mcp.tool()
 def lynx_pattern_set(index: int, name: str | None = None,
                      length_ticks: int | None = None) -> dict[str, Any]:
-    """Name und/oder lengthTicks eines Patterns setzen (pattern.set).
+    """Set the name and/or lengthTicks of a pattern (pattern.set).
 
-    lengthTicks: 0 (folgen den Notes) oder ganzzahlige Vielfache von Takten
-    (barTicks aus lynx_status × 1..999). No-op erzeugt kein Undo.
-    Löschen ist keine typisierte Op — dafür lynx_patch."""
+    lengthTicks: 0 (follows the notes) or a whole multiple of bars
+    (barTicks from lynx_status x 1..999). A no-op creates no undo.
+    Deleting is not a typed op -- use lynx_patch for that."""
     return _write("pattern.set", _clean(index=index, name=name,
                                         lengthTicks=length_ticks))
 
@@ -388,19 +388,19 @@ def lynx_pattern_set(index: int, name: str | None = None,
 @mcp.tool()
 def lynx_notes_replace(pattern_index: int | None = None, pattern_id: str | None = None,
                        notes: list[dict] | None = None) -> dict[str, Any]:
-    """Notes eines Patterns VOLLSTÄNDIG ersetzen (pattern.replace_notes).
+    """REPLACE ALL notes of a pattern (pattern.replace_notes).
 
-    Vorbedingung aus der Doku: ZUERST alle Notes mit
-    lynx_read(scope=pattern_notes) leerend lesen und alle 18 Felder (auch
-    expression/chanceOne) übernehmen — sonst gehen MPE-Kurven verloren.
-    expression: {pitch|timbre|pressure: [[tick, wert], …}] alle drei Lanes
-    Pflicht (leeres Array = keine). > 2000 Notes: lieber lynx_patch."""
+    Precondition from the docs: FIRST read all notes exhaustively with
+    lynx_read(scope=pattern_notes) and carry over all 18 fields (also
+    expression/chanceOne) -- otherwise the MPE curves get lost.
+    expression: {pitch|timbre|pressure: [[tick, value], ...]} with all three
+    lanes required (empty array = none). > 2000 notes: prefer lynx_patch."""
     if not notes:
-        return {"error": "invalid", "detail": "notes (vollständige Liste) fehlt"}
+        return {"error": "invalid", "detail": "notes (the complete list) is missing"}
     if len(notes) > NOTE_WARN:
         return {"error": "limit",
-                "detail": f"{len(notes)} Notes über Kontext-Richtwert {NOTE_WARN} — "
-                          "Einzelnutzung von lynx_patch empfohlen"}
+                "detail": f"{len(notes)} notes above the context guideline {NOTE_WARN} -- "
+                          "using lynx_patch on its own is recommended"}
     return _write("pattern.replace_notes",
                    _clean(index=pattern_index, patternId=pattern_id, notes=notes))
 
@@ -408,11 +408,11 @@ def lynx_notes_replace(pattern_index: int | None = None, pattern_id: str | None 
 @mcp.tool()
 def lynx_channel_create(instrument_id: str, name: str | None = None,
                         mixer_index: int | None = None) -> dict[str, Any]:
-    """Neuen Channel mit Instrument anlegen (channel.create).
+    """Create a new channel with an instrument (channel.create).
 
-    instrument_id aus lynx_catalog('instruments'). Name defaultet auf das
-    Instrument; mixer_index wählt den Mixer-Slot. Ergebnis: channelIndex +
-    mixerIndex — Basis für plugin-Parameter-Zugriffe."""
+    instrument_id from lynx_catalog('instruments'). The name defaults to the
+    instrument; mixer_index picks the mixer slot. Result: channelIndex +
+    mixerIndex -- the basis for plugin parameter access."""
     return _write("channel.create", _clean(instrumentId=instrument_id,
                                            name=name, mixerIndex=mixer_index))
 
@@ -420,35 +420,35 @@ def lynx_channel_create(instrument_id: str, name: str | None = None,
 @mcp.tool()
 def lynx_channel_set(index: int, name: str | None = None, volume: float | None = None,
                      pan: float | None = None, muted: bool | None = None) -> dict[str, Any]:
-    """Channel-Eigenschaften setzen (channel.set): name/volume/pan/muted.
+    """Set channel properties (channel.set): name/volume/pan/muted.
 
-    Mindestens ein Control; nicht Angegebenes bleibt. solo gibt es hier nicht
-    (nur im Mixer). volume 0..~1.26, pan -1..1 (normalisiert)."""
+    At least one control; anything omitted stays. There is no solo here
+    (only in the mixer). volume 0..~1.26, pan -1..1 (normalised)."""
     args = _clean(index=index, name=name, volume=volume, pan=pan, muted=muted)
     if len(args) == 1:
         return {"error": "invalid",
-                "detail": "Mindestens ein Control (name/volume/pan/muted) angeben."}
+                "detail": "Give at least one control (name/volume/pan/muted)."}
     return _write("channel.set", args)
 
 
 @mcp.tool()
 def lynx_mixer_set(index: int, volume: float | None = None, pan: float | None = None,
                    muted: bool | None = None, solo: bool | None = None) -> dict[str, Any]:
-    """Mixer-Track/Setzung steuern (mixer.set): volume/pan/muted/solo.
+    """Control a mixer track/setting (mixer.set): volume/pan/muted/solo.
 
-    index aus lynx_session (mixer-Liste; 0 = Master). Mindestens ein Control."""
+    index from lynx_session (mixer list; 0 = master). At least one control."""
     args = _clean(index=index, volume=volume, pan=pan, muted=muted, solo=solo)
     if len(args) == 1:
         return {"error": "invalid",
-                "detail": "Mindestens ein Control (volume/pan/muted/solo) angeben."}
+                "detail": "Give at least one control (volume/pan/muted/solo)."}
     return _write("mixer.set", args)
 
 
 @mcp.tool()
 def lynx_instrument_replace(channel_index: int, instrument_id: str) -> dict[str, Any]:
-    """Instrument eines Channels gegen frische Instanz tauschen
-    (instrument.replace). instrument_id aus lynx_catalog('instruments').
-    Opaque States des alten Geräts gehen bewusst verloren."""
+    """Swap the instrument of a channel for a fresh instance
+    (instrument.replace). instrument_id from lynx_catalog('instruments').
+    The opaque state of the old device is deliberately lost."""
     return _write("instrument.replace",
                   {"channelIndex": channel_index, "instrumentId": instrument_id})
 
@@ -456,10 +456,10 @@ def lynx_instrument_replace(channel_index: int, instrument_id: str) -> dict[str,
 @mcp.tool()
 def lynx_effect_load(mixer_index: int, effect_id: str,
                      effect_index: int | None = None) -> dict[str, Any]:
-    """Effekt auf einen Mixer-Track laden (effect.load).
+    """Load an effect onto a mixer track (effect.load).
 
-    effect_id aus lynx_catalog('effects'); effect_index = Position in der
-    Kette (append wenn weggelassen)."""
+    effect_id from lynx_catalog('effects'); effect_index = position in the
+    chain (appended when omitted)."""
     return _write("effect.load", _clean(mixerIndex=mixer_index,
                                         effectId=effect_id,
                                         effectIndex=effect_index))
@@ -467,56 +467,56 @@ def lynx_effect_load(mixer_index: int, effect_id: str,
 
 @mcp.tool()
 def lynx_effect_remove(mixer_index: int, effect_index: int) -> dict[str, Any]:
-    """Effekt aus der Kette eines Mixer-Tracks entfernen (effect.remove)."""
+    """Remove an effect from the chain of a mixer track (effect.remove)."""
     return _write("effect.remove", {"mixerIndex": mixer_index,
                                     "effectIndex": effect_index})
 
 
 @mcp.tool()
 def lynx_plugin_parameters(target: dict, parameters: list[dict]) -> dict[str, Any]:
-    """Geräteparameter setzen (plugin.parameters_set), 1–64 pro Aufruf.
+    """Set device parameters (plugin.parameters_set), 1-64 per call.
 
-    target: {kind:'instrument', channelIndex} oder
-            {kind:'effect', mixerIndex, effectIndex}  — exakt so, wie
-            lynx_plugin_inspect es liefert. Native Instrumente sind hier
-            ausgeschlossen (nur hosted + Mixer-Effekte).
-    parameters: [{index, value, expectedValue?}] mit value normalisiert 0..1;
-    expectedValue (aus plugin.inspect) = Guard gegen veraltete Vendor-Werte.
-    changed im Ergebnis = Anzahl gesetzter Parameter."""
+    {kind:'instrument', channelIndex} or
+            {kind:'effect', mixerIndex, effectIndex}  -- exactly as
+            lynx_plugin_inspect returns it. Native instruments are excluded
+            here (hosted devices plus mixer effects only).
+    parameters: [{index, value, expectedValue?}] with value normalised 0..1;
+    expectedValue (from plugin.inspect) = guard against stale vendor values.
+    changed in the result = the number of parameters set."""
     if not (1 <= len(parameters) <= 64):
-        return {"error": "invalid", "detail": "parameters braucht 1–64 Einträge"}
+        return {"error": "invalid", "detail": "parameters needs 1-64 entries"}
     kind = (target or {}).get("kind")
     if kind not in ("instrument", "effect"):
         return {"error": "invalid",
-                "detail": "target.kind muss 'instrument' oder 'effect' sein"}
+                "detail": "target.kind must be 'instrument' or 'effect'"}
     return _write("plugin.parameters_set", {"target": target,
                                             "parameters": parameters})
 
 
 @mcp.tool()
 def lynx_playlist_edit(edits: list[dict]) -> dict[str, Any]:
-    """Playlist/Arrangement bearbeiten (playlist.edit), 1–128 Edits.
+    """Edit the playlist/arrangement (playlist.edit), 1-128 edits.
 
-    Pro Edit: action 'add' (kind 'pattern'|'audio'|'automation', pattern/
+    Per edit: action 'add' (kind 'pattern'|'audio'|'automation', pattern/
     channel/automation + track/start, optional length/offset/offsetFraction/
-    gain/pan/muted/fadeIn/fadeOut/reversed/pitch/stretch — clipId wird
-    zugewiesen), 'update' (clipId + Felder), 'duplicate' (clipId),
-    'remove' (clipId). Inhaltlich gesperrte Rows erst via
-    lynx_patch lockedToContent=false, dann editieren.
-    clipIds aus lynx_read(scope=playlist)."""
+    gain/pan/muted/fadeIn/fadeOut/reversed/pitch/stretch -- a clipId is
+    assigned), 'update' (clipId + fields), 'duplicate' (clipId),
+    'remove' (clipId). Content-locked rows: first set
+    lynx_patch lockedToContent=false, then edit.
+    clipIds from lynx_read(scope=playlist)."""
     if not (1 <= len(edits) <= 128):
-        return {"error": "invalid", "detail": "edits braucht 1–128 Einträge"}
+        return {"error": "invalid", "detail": "edits needs 1-128 entries"}
     return _write("playlist.edit", {"edits": edits})
 
 
-# --- Transport & History --------------------------------------------------------
+# --- Transport & history --------------------------------------------------------
 
 @mcp.tool()
 def lynx_transport(action: str) -> dict[str, Any]:
-    """Playback starten/stoppen: action play|stop (transport.*).
+    """Start/stop playback: action play|stop (transport.*).
 
-    play nutzt den aktuellen Song/Pattern-Modus; stop geht auch bei
-    veraltetem Fence (dokumentiert) und bricht Aufnahme ab."""
+    play uses the current song/pattern mode; stop also works with a stale
+    fence (documented) and aborts recording."""
     if action == "stop":
         args = ({"expectedProjectId": _fence.state.project_id,
                  "expectedEpoch": _fence.state.control_epoch,
@@ -538,19 +538,19 @@ def lynx_transport(action: str) -> dict[str, Any]:
 
 @mcp.tool()
 def lynx_history(action: str, expected_device_state_hash: str | None = None) -> dict[str, Any]:
-    """Natives undo/redo (history.*), kein per-client-selektives Rücknehmen.
+    """Native undo/redo (history.*), no per-client selective reverting.
 
-    Ownership des obersten Schritts nötig — fremde UI-Schritte gehören dem
-    Nutzer. canUndo/canRedo aus lynx_session prüfen.
-    expectedDeviceStateHash (aus lynx_device_state): Guard gegen Restore nach
-    unrelated Opaque-Device-Änderungen."""
+    Ownership of the topmost step is required -- foreign UI steps belong to the
+    user. Check canUndo/canRedo in lynx_session.
+    expectedDeviceStateHash (from lynx_device_state): guard against restoring
+    after unrelated opaque device changes."""
     if action not in ("undo", "redo"):
         return {"error": "invalid", "detail": "action: undo|redo"}
     return _write(f"history.{action}",
                   _clean(expectedDeviceStateHash=expected_device_state_hash))
 
 
-# --- Audio-Export (headless, ohne die laufende Instanz zu ändern) -------------
+# --- Audio export (headless, without touching the running instance) -----------
 
 EXPORT_FORMATS = ("wav", "flac", "ogg", "mp3", "aif", "m4a")
 EXPORT_TIMEOUT_MAX = 600
@@ -566,10 +566,10 @@ def _num(s: str | None) -> float | None:
 
 
 def _clip_crop(c: list, start: int, end: int | None) -> list | None:
-    """Ein Playlist-Clip [pattern, track, start, length, offset, kind, quelle, …]
-    auf den Bereich [start, end) schneiden; None = fällt ganz raus, [] = leer.
-    Offset und Länge folgen dem Schnitt (audio/pattern/automation gleicher
-    Ticker-Wert), wie LYNX' makeRenderSong es bei einer Selection tut."""
+    """Crop one playlist clip [pattern, track, start, length, offset, kind, source, ...]
+    to the range [start, end); None = it drops out entirely, [] = empty.
+    Offset and length follow the crop (audio/pattern/automation use the same
+    tick value), the way LYNX makeRenderSong does it for a selection."""
     if len(c) < 7 or not all(isinstance(c[i], int) for i in (2, 3, 4)):
         return None
     s, length, off = c[2], c[3], c[4]
@@ -587,7 +587,7 @@ def _clip_crop(c: list, start: int, end: int | None) -> list | None:
 
 
 def _clips_crop(items: list, start: int, end: int | None) -> list | None:
-    """Clip-Liste schneiden; None, wenn ein Eintrag unerwartet geformt ist."""
+    """Crop a clip list; None if an entry is unexpectedly shaped."""
     out = []
     for c in items:
         if not isinstance(c, list):
@@ -602,9 +602,9 @@ def _clips_crop(items: list, start: int, end: int | None) -> list | None:
 
 def _crop_project(project: dict, start: int, end: int | None) -> tuple[
         dict, int | None]:
-    """Snapshot-Dokument auf [start, end) beschneiden (PPQ 960). Liefert die
-    beschnittene Kopie und die Zahl der Clips, die im Bereich übrig blieben
-    (None = Dokumentform unbekannt → lieber unbeschnitten durchreichen)."""
+    """Trim the snapshot document to [start, end) (PPQ 960). Returns the trimmed
+    copy and the number of clips left inside the range
+    (None = unknown document shape -> better to pass it through untrimmed)."""
     pl = project.get("playlist")
     if not isinstance(pl, list):
         return project, None
@@ -614,7 +614,7 @@ def _crop_project(project: dict, start: int, end: int | None) -> tuple[
     out = dict(project)
     out["playlist"] = clips
     arrs = project.get("arrangements")
-    if isinstance(arrs, list):  # andere Arrangements mit Clips ebenso
+    if isinstance(arrs, list):  # other arrangements with clips likewise
         new_arrs = []
         for a in arrs:
             if isinstance(a, dict) and isinstance(a.get("clips"), list):
@@ -627,7 +627,7 @@ def _crop_project(project: dict, start: int, end: int | None) -> tuple[
     autos = project.get("automations")
     if isinstance(autos, list) and (start or end is not None):
         new_autos = []
-        for a in autos:  # Punkte: vor/nach dem Bereich fort, Ticks relativieren
+        for a in autos:  # points: drop outside the range, relativise the ticks
             if isinstance(a, dict) and isinstance(a.get("points"), list):
                 pts = []
                 for pt in a["points"]:
@@ -635,7 +635,7 @@ def _crop_project(project: dict, start: int, end: int | None) -> tuple[
                             and isinstance(pt[0], (int, float))):
                         if pt[0] < start or (end is not None
                                              and pt[0] > end):
-                            continue  # (keine Rand-Interpolation, s. Docstring)
+                            continue  # (no edge interpolation, see docstring)
                         pt = list(pt)
                         pt[0] -= start
                     pts.append(pt)
@@ -650,27 +650,27 @@ def lynx_export(format: str = "wav", sample_rate: int | None = None,
                 timeout_s: int = 120, start_ticks: int | None = None,
                 end_ticks: int | None = None, out_dir: str | None = None,
                 filename: str | None = None) -> dict[str, Any]:
-    """Aktuelle Session offline zu Audio rendern (lynx_export).
+    """Render the current session to audio offline (lynx_export).
 
-    Kette: project.read (Vollread) -> natives .lynx im Arbeitsordner ->
-    LYNX.exe --export als neuer, fensterloser Prozess. Die laufende Instanz
-    wird nicht geändert (der Export-Zweig verlässt LYNX' initialise vor dem
-    Remote-Control-Listener); nur der Read verlangt gestopptes Playback.
-    Formate: wav/flac/aif 24 bit, mp3 320 kbit/s, m4a AAC 192 kbit/s;
-    sample_rate (8000–384000) wirkt nur bei wav. LYNX.exe-Pfad: Env
-    LYNX_EXE, sonst Installationsuche. Ein Timeout bricht den Exportprozess
-    ab — Ausgabedatei kann unvollständig sein, dann prüfen (lynx_status,
-    Datei-Größe), niemals blind wiederholen. Stummer Render gilt als
-    Fehler (silent:true mit Grund), die WAV-Datei existiert trotzdem.
-    start_ticks/end_ticks (PPQ 960, 1 Takt 4/4 = 3840) exportieren nur
-    diesen Bereich: Der Schnitt liegt im Snapshot (Playlist-Clips,
-    Arrangements, Automations-Punkte — ohne Rand-Interpolation), die
-    Instanz und ihre Selection bleiben unberührt; ohne end_ticks bis
-    Song-Ende. Leerer Bereich → empty_range, kein Exportprozess.
-    out_dir (absolut, ~ erlaubt) schreibt das Audio in diesen Ordner statt
-    in den Standard-Arbeitsordner — Pfad richtliniengreifbar statt
-    festgeschrieben; filename setzt den Namen (ohne Pfad/Endung). Nur das
-    Audio landet dort, Arbeitsdateien bleiben im Arbeitsordner."""
+    Chain: project.read (full read) -> native .lynx in the work folder ->
+    LYNX.exe --export as a new, windowless process. The running instance
+    is not changed (the export branch leaves LYNX initialise before the
+    remote-control listener); only the read requires stopped playback.
+    Formats: wav/flac/aif 24 bit, mp3 320 kbit/s, m4a AAC 192 kbit/s;
+    sample_rate (8000-384000) only applies to wav. LYNX.exe path: env
+    LYNX_EXE, otherwise the installation search. A timeout aborts the export
+    process -- the output file may be incomplete, then check (lynx_status,
+    file size), never blindly repeat. A silent render counts as an
+    error (silent:true with a reason); the WAV file still exists.
+    start_ticks/end_ticks (PPQ 960, 1 bar 4/4 = 3840) export only this range:
+    the cut is applied in the snapshot (playlist clips, arrangements,
+    automation points -- without edge interpolation); the instance and its
+    selection stay untouched; without end_ticks up to the end of the song.
+    An empty range gives empty_range, without an export process.
+    out_dir (absolute, ~ allowed) writes the audio into that folder instead of
+    the default work folder -- a path the policies can reach instead of a
+    hard-coded one; filename sets the name (without path/extension). Only the
+    audio lands there, work files stay in the work folder."""
     if format not in EXPORT_FORMATS:
         return {"error": "invalid",
                 "detail": f"format: {'|'.join(EXPORT_FORMATS)}"}
@@ -697,27 +697,27 @@ def lynx_export(format: str = "wav", sample_rate: int | None = None,
         project, left = _crop_project(project, start, end)
         if left == 0:
             return {"error": "empty_range", "range": [start, end],
-                    "detail": "im Bereich liegt kein Clip — Selection zu "
-                              "weit vorn/hinten? (Clips: lynx_read "
+                    "detail": "no clip inside the range -- was the selection too "
+                              "far ahead/behind? (clips: lynx_read "
                               "scope=playlist)"}
     else:
         left = None
     exe = testhost._exe_path()
     if exe is None or not exe.is_file():
         return {"error": "no_exe",
-                "detail": "LYNX.exe nicht gefunden — Pfad über Env LYNX_EXE "
-                          "setzen (setx LYNX_EXE \"C:\\pfad\\zu\\LYNX.exe\") "
-                          "oder portable Installation: s. README"}
-    work = _dir_arg(None)        # Arbeitsordner = Standard (nicht das Ziel)
+                "detail": "LYNX.exe not found -- set the path via the LYNX_EXE "
+                          "variable (setx LYNX_EXE \"C:\\path\\to\\LYNX.exe\") "
+                          "or a portable installation: see README"}
+    work = _dir_arg(None)        # work folder = default (not the target)
     work.mkdir(parents=True, exist_ok=True)
     try:
         target.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return {"error": "invalid", "detail": f"out_dir nicht anlegbar: {exc}"}
+        return {"error": "invalid", "detail": f"out_dir cannot be created: {exc}"}
     stem = f"export-{meta['projectId']}-r{meta['revision']}"
     if start or end is not None:
         stem += f"-{start}x{end if end is not None else 'e'}"
-    proj_file = work / (stem + ".lynx")  # Arbeitsdatei: immer Arbeitsordner
+    proj_file = work / (stem + ".lynx")  # work file: always the work folder
     proj_file.write_text(json.dumps(project, ensure_ascii=False),
                          encoding="utf-8")
     out = target / ((custom or stem) + "." + format)
@@ -727,19 +727,19 @@ def lynx_export(format: str = "wav", sample_rate: int | None = None,
     try:
         proc = subprocess.run(args, capture_output=True, text=True,
                               timeout=timeout_s, cwd=str(exe.parent),
-                              check=False)  # returncode wird selbst bewertet
+                              check=False)  # the return code is judged by us
     except subprocess.TimeoutExpired:
         return {"error": "timeout", "uncertain": True,
-                "detail": f"Exportprozess nach {timeout_s}s abgebrochen — "
-                          f"{out} kann unvollständig sein"}
+                "detail": f"export process aborted after {timeout_s}s -- "
+                          f"{out} may be incomplete"}
     report = {}
-    rtxt = Path(str(out) + ".txt")          # LYNX schreibt <ausgabe>.txt
+    rtxt = Path(str(out) + ".txt")          # LYNX writes <output>.txt
     if rtxt.is_file():
         for line in rtxt.read_text(encoding="utf-8", errors="replace").splitlines():
             key, _, val = line.partition("=")
             if key in ("result", "peak", "song_seconds"):
                 report[key] = val.strip()
-        try:  # Report ist Arbeitsdatei — gehört nicht ins Zielverzeichnis
+        try:  # the report is a work file -- it does not belong in the target dir
             rtxt.replace(work / (stem + "." + format + ".txt"))
         except OSError:
             pass
@@ -754,19 +754,19 @@ def lynx_export(format: str = "wav", sample_rate: int | None = None,
     if start or end is not None:
         r["range"] = [start, end]
         if left is None:
-            r["range_note"] = ("Playlist-Form unbekannt — Bereich wurde "
-                               "nicht beschnitten, ganzer Song gerendert")
+            r["range_note"] = ("unknown playlist shape -- the range was "
+                               "not trimmed, the whole song was rendered")
     if not ok:
         r["detail"] = (result.removeprefix("ERROR ").strip()
                        or f"LYNX.exe exit {proc.returncode}")
         if "silent" in result.lower():
             r["silent"] = True
-            r["hint"] = ("Render unter -60 dBFS: Projekt spielt nichts "
-                         "(Patterns/Clips leer oder stummgeschaltet) — Datei "
-                         "existiert, ist aber stumm.")
+            r["hint"] = ("render below -60 dBFS: the project plays nothing "
+                         "(patterns/clips empty or muted) -- the file "
+                         "exists, but it is silent.")
         elif exists:
-            r["hint"] = "Abbruch nach Renderstart — Datei unvollständig, " \
-                        "Zustand prüfen statt wiederholen."
+            r["hint"] = "aborted after the render started -- file incomplete, " \
+                        "check the state instead of repeating."
     elif not exists:
-        r["detail"] = "LYNX meldet Erfolg, Ausgabedatei fehlt"
+        r["detail"] = "LYNX reports success but the output file is missing"
     return r

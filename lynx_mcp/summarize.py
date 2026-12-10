@@ -1,13 +1,14 @@
-"""Projekt-JSON → Kurzstruktur für kontextsparsame Reads (PLAN.md §2.3).
+"""Project JSON -> short structure for context-cheap reads (PLAN.md sec. 2.3).
 
-`summarize()` reduziert ein Ergebnis von `project.read` auf Top-Level-Ebene:
-Tempo/Meter, Zählungen + Namen/UIDs großer Sammlungen (patterns, channels,
-mixer, playlist/Arrangements, Automationen) und Referenzpfade für Folgereads
-(`/patterns/3/notes/…`). Vollständige Seiten gibt nur `lynx_snapshot` auf Disk.
+`summarize()` reduces a `project.read` result to top level: tempo/meter,
+counts plus names/UIDs of the large collections (patterns, channels, mixer,
+playlist/arrangements, automations) and reference paths for follow-up reads
+(`/patterns/3/notes/...`). Full pages are only ever written to disk by
+`lynx_snapshot`.
 
-Das native Format variiert mit dem Build — deshalb erkennt die Funktion
-Sammlungen heuristisch (Liste von Objekten) statt auf starre Schlüssel zu
-setzen; `api.describe`/`status` bleiben die Autorität für Einzelfelder.
+The native format varies with the build - which is why the function detects
+collections heuristically (list of objects) instead of relying on fixed keys;
+`api.describe`/`status` remain the authority on individual fields.
 """
 
 from __future__ import annotations
@@ -15,12 +16,12 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-MAX_NOTE_WARN = 2000   # Warnung bei > 2000 Notes pro pattern (§7 Risiko)
-MAX_SAMPLES = 12       # Namen, die pro Sammlung gezeigt werden
+MAX_NOTE_WARN = 2000   # warn above 2000 notes per pattern (sec. 7 risk)
+MAX_SAMPLES = 12       # names shown per collection
 
 
 def document_hash(payload: bytes | str) -> str:
-    """Byte-Hash über die Read-Antwort (SHA-256, wie documentHash der Doku)."""
+    """Byte hash over the read reply (SHA-256, like documentHash in the docs)."""
     if isinstance(payload, str):
         payload = payload.encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
@@ -44,10 +45,10 @@ def _note_count(items: list) -> int:
 
 
 def summarize(project: dict[str, Any]) -> dict[str, Any]:
-    """Kurzdarstellung eines Projekt-Baums; Detailpfade statt Vollausgabe."""
+    """Short view of a project tree; detail paths instead of a full dump."""
     out: dict[str, Any] = {"collections": {}, "notesLarge": False}
     if not isinstance(project, dict):
-        raise TypeError("summarize erwartet ein JSON-Objekt")
+        raise TypeError("summarize expects a JSON object")
     for key in ("bpm", "tempo"):
         if key in project:
             out["tempo"] = {key: project[key]}

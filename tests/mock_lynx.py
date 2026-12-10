@@ -1,8 +1,8 @@
-"""LYNX Mock-Listener: implementiert lynx-control/1 für Tests (nur Stdlib).
+"""LYNX mock listener: implements lynx-control/1 for tests (stdlib only).
 
-Bindet 127.0.0.1:ephemeral, schreibt eine connection.json und beantwortet
-nach vollständigem, korrekt verifiziertem Handshake eine Op pro Verbindung
-(close-after-result) mit festen oder dynamischen (Callable) Ergebnissen.
+Binds 127.0.0.1 on an ephemeral port, writes a connection.json and,
+after a complete and verified handshake answers one op per connection
+(close-after-result) with fixed or dynamic (callable) results.
 """
 
 from __future__ import annotations
@@ -24,9 +24,9 @@ PROTOCOL = "lynx-control/1"
 
 
 def private_file(path: Path) -> Path:
-    """Gibt einer Datei die Privilegierung, die client.py von der
-    Discovery-Datei verlangt: wie LYNX nur Owner + SYSTEM (Windows-DACL)
-    bzw. Mode 0600 (POSIX)."""
+    """Give a file the privileges client.py demands of the discovery file:
+    as LYNX does, only owner + SYSTEM (Windows DACL)
+    resp. mode 0600 (POSIX)."""
     if os.name == "nt":
         out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
                              capture_output=True, check=True, text=True).stdout
@@ -52,7 +52,7 @@ class MockLynx(threading.Thread):
         self.client_proofs_ok: list[bool] = []
         self._stop = threading.Event()
 
-    # --- Konfiguration -------------------------------------------------------
+    # --- configuration -------------------------------------------------------
 
     def respond(self, op: str, result: dict | Callable[[dict], dict]) -> None:
         self.handlers[op] = result
@@ -70,14 +70,14 @@ class MockLynx(threading.Thread):
         }), encoding="utf-8")
         return private_file(path)
 
-    # --- Server-Schleife ------------------------------------------------------
+    # --- server loop ------------------------------------------------------
 
     def run(self) -> None:
         self.server.settimeout(0.2)
         while not self._stop.is_set():
             try:
                 conn, _ = self.server.accept()
-            except TimeoutError:  # socket.timeout ist seit 3.10 Alias davon
+            except TimeoutError:  # socket.timeout has been an alias of this since 3.10
                 continue
             except OSError:
                 break
@@ -91,8 +91,8 @@ class MockLynx(threading.Thread):
             pass
 
     def _serve(self, conn: socket.socket) -> None:
-        # Achtung: NICHT `with conn:` um den makefile-Block wickeln — das hält
-        # das Socket-Lock und readline() im SocketIO Deadlock-Timeout.
+        # Warning: do NOT wrap the makefile block in `with conn:`, that holds the
+        # socket lock and makes readline() hit the SocketIO deadlock timeout.
         try:
             with conn.makefile("rwb") as f:
                 hello_line = f.readline()
@@ -121,9 +121,9 @@ class MockLynx(threading.Thread):
                     else:
                         out = {"ok": True, "result": res}
                 f.write(json.dumps(out).encode("utf-8") + b"\n")
-                f.flush()  # Ergebnis vor dem Schließen tatsächlich senden
+                f.flush()  # actually send the result before closing
         except Exception:
-            pass  # Client-Tests erwarten saubere Trennung, keine Tracebacks
+            pass  # the client tests expect a clean disconnect, no tracebacks
         finally:
             conn.close()
 
@@ -136,7 +136,7 @@ class MockLynx(threading.Thread):
         p = hmac.new(key, f"{PROTOCOL}\nserver\n{c}\n{s}".encode(), hashlib.sha256).hexdigest()
         f.write(json.dumps({"type": "challenge", "protocol": PROTOCOL,
                             "nonce": s, "proof": p}).encode() + b"\n")
-        f.flush()  # buffered writer: ohne flush sieht der Client den Frame nie
+        f.flush()  # buffered writer: without flush the client never sees the frame
         auth = json.loads(f.readline().decode("utf-8"))
         q_expect = hmac.new(key, f"{PROTOCOL}\nclient\n{c}\n{s}".encode(),
                             hashlib.sha256).hexdigest()
@@ -150,7 +150,7 @@ class MockLynx(threading.Thread):
 
 
 def make_read_pages(document: bytes, page_size: int):
-    """Handler-Fabrik für paginierte project.read-Ergebnisse wie in der Doku."""
+    """Handler factory for paginated project.read results, as in the spec."""
     doc_hash = hashlib.sha256(document).hexdigest()
     snapshot_id = "snap-mock-1"
 
@@ -159,10 +159,10 @@ def make_read_pages(document: bytes, page_size: int):
         limit = int(args.get("limit", 32768))
         if offset:
             if args.get("snapshotId") != snapshot_id:
-                return {"__error__": {"error": "snapshot abgelaufen/falsch",
+                return {"__error__": {"error": "snapshot expired/wrong",
                                       "code": "changed", "uncertain": False}}
             if args.get("expectedDocumentHash") != doc_hash:
-                return {"__error__": {"error": "documentHash stimmt nicht",
+                return {"__error__": {"error": "documentHash does not match",
                                       "code": "invalid", "uncertain": False}}
         chunk = document[offset:offset + limit]
         nxt = offset + len(chunk)

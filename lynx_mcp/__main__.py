@@ -1,18 +1,18 @@
-"""Kommandozeile für lynx-mcp.
+"""Command line for lynx-mcp.
 
-Start:
-    lynx-mcp            (Alias für `serve`, MCP-Server über stdio)
-    python -m lynx_mcp  (derselbe Einstiegspunkt)
+Invocation:
+    lynx-mcp            (alias for `serve`, MCP server over stdio)
+    python -m lynx_mcp  (same entry point)
 
-Unterbefehle:
-    serve   MCP-Server über stdio starten (stdout gehört dem Protokoll,
-            Diagnostik geht nach stderr)
-    probe   Einmalig Verbindung zur laufenden LYNX-Instanz testen und
-            describe/status ausgeben (kein MCP-Server)
+Subcommands:
+    serve   start the MCP server over stdio (stdout belongs to the protocol,
+            diagnostics go to stderr)
+    probe   test the connection to a running LYNX instance once and print
+            describe/status (no MCP server involved)
 
-Konfiguration:
-    --discovery <pfad>  oder  Env LYNX_CONTROL_DISCOVERY
-    Default: %APPDATA%\\LYNX\\control\\connection.json
+Configuration:
+    --discovery <path>  or  env LYNX_CONTROL_DISCOVERY
+    default: %APPDATA%\\LYNX\\control\\connection.json
 """
 
 from __future__ import annotations
@@ -30,17 +30,17 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="lynx-mcp",
         description=(
-            "MCP-Server (stdio), der die lokale lynx-control/1-API einer "
-            "laufenden LYNX-SHARE-Instanz als Tools bereitstellt."
+            "MCP server (stdio) that exposes the local lynx-control/1 API of a "
+            "running LYNX-SHARE instance as tools."
         ),
     )
     parser.add_argument(
         "--discovery",
-        metavar="PFAD",
+        metavar="PATH",
         default=os.environ.get("LYNX_CONTROL_DISCOVERY"),
         help=(
-            "Pfad zur Discovery-Datei (connection.json). "
-            "Default: $LYNX_CONTROL_DISCOVERY, sonst "
+            "path to the discovery file (connection.json). "
+            "Default: $LYNX_CONTROL_DISCOVERY, else "
             "%%APPDATA%%\\LYNX\\control\\connection.json"
         ),
     )
@@ -48,46 +48,46 @@ def _build_parser() -> argparse.ArgumentParser:
         "--version", action="version", version=f"%(prog)s {__version__}"
     )
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("serve", help="MCP-Server über stdio starten (Default)")
+    sub.add_parser("serve", help="start the MCP server over stdio (default)")
     sub.add_parser(
         "probe",
-        help="Discovery + Verbindung einmalig testen (describe/status, kein MCP)",
+        help="test discovery + connection once (describe/status, no MCP)",
     )
     return parser
 
 
 def _serve(discovery_path: Path) -> int:
-    from . import server  # spätes Importieren: hält --help dependency-frei
+    from . import server  # late import: keeps --help dependency-free
 
     server.run(discovery_path=discovery_path)
     return 0
 
 
 def _probe(discovery_path: Path) -> int:
-    print(f"Discovery-Datei: {discovery_path}", file=sys.stderr)
+    print(f"discovery file: {discovery_path}", file=sys.stderr)
     try:
         info = client.load_discovery(discovery_path)
     except client.DiscoveryError as exc:
-        print(f"FEHLER: {exc}", file=sys.stderr)
+        print(f"ERROR: {exc}", file=sys.stderr)
         print(
-            "Hinweis: Remote Control in LYNX aktivieren "
-            "(Settings → General → Remote control, Default: aus).",
+            "note: enable Remote Control in LYNX "
+            "(Settings -> General -> Remote control, default: off).",
             file=sys.stderr,
         )
         return 2
     listener = client.process_image(int(info["pid"]))
     if listener is None:
-        print(f"WARNUNG: Discovery-Datei verwaist — Listener-pid {info['pid']} lebt nicht "
-              "(LYNX wurde ohne Bereinigung beendet?).", file=sys.stderr)
+        print(f"WARNING: discovery file is orphaned - listener pid {info['pid']} "
+              "is not alive (LYNX ended without cleaning up?).", file=sys.stderr)
         return 2
-    print(f"OK: {info['protocol']}, Port {info['port']}, pid {info['pid']} "
-          f"(Prozess {info['pid']} ist {listener}).", file=sys.stderr)
+    print(f"OK: {info['protocol']}, port {info['port']}, pid {info['pid']} "
+          f"(process {info['pid']} is {listener}).", file=sys.stderr)
     conn = client.LynxClient(discovery_path)
     try:
         desc = conn.request("api.describe")
         ops = desc.get("ops") or desc.get("operations") or []
         names = sorted(o if isinstance(o, str) else o.get("name", "?") for o in ops)
-        print(f"api.describe: {len(names)} Ops unterstützt.", file=sys.stderr)
+        print(f"api.describe: {len(names)} ops supported.", file=sys.stderr)
         print("  " + ", ".join(names), file=sys.stderr)
         status = conn.request("status")
         shown = {k: v for k, v in status.items()
@@ -95,12 +95,12 @@ def _probe(discovery_path: Path) -> int:
                           "transport", "position", "playback") or k.endswith("Count")}
         print(f"status: {json.dumps(shown)}", file=sys.stderr)
     except client.LynxError as exc:
-        print(f"FEHLER von LYNX [{exc.code}]: {exc}", file=sys.stderr)
+        print(f"ERROR from LYNX [{exc.code}]: {exc}", file=sys.stderr)
         return 1
     except client.ProtocolError as exc:
-        print(f"PROTOKOLLFEHLER: {exc}", file=sys.stderr)
+        print(f"PROTOCOL ERROR: {exc}", file=sys.stderr)
         return 1
-    print("Handshake + Ops OK — Remote Control erreichbar.", file=sys.stderr)
+    print("Handshake + ops OK - Remote Control reachable.", file=sys.stderr)
     return 0
 
 

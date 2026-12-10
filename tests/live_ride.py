@@ -1,13 +1,13 @@
-"""Manueller Live-Smoke (M4/M5): vollständiger Write-Ritt gegen eine laufende Instanz.
+"""Manual live smoke test (M4/M5): full write ride against a running instance.
 
-Wird von pytest NICHT gesammelt (kein test_-Präfix). Start via
-``python -m lynx_mcp.testhost start``, dann
+pytest does NOT collect this (no test_ prefix). Start the instance with
+``python -m lynx_mcp.testhost start``, then
 ``uv run python tests/live_ride.py``.
 
-Akzeptanz aus PLAN.md §5:
-- pattern.create, notes_replace, transport, history — jeder Write = 1 Undo
-- lynx_patch (tempo+rename) in EINER Transaktion = EIN Undo-Schritt
-- Undo-Ritt zurück auf Ausgangszustand, Redo/Delete-rückgängig danach sauber
+Acceptance criteria from PLAN.md sec. 5:
+- pattern.create, notes_replace, transport, history: every write is 1 undo
+- lynx_patch (tempo + rename) in ONE transaction = ONE undo step
+- undo ride back to the start state, redo/delete-undo afterwards clean
 """
 
 import json
@@ -22,7 +22,7 @@ server._client = client.LynxClient()
 def step(name, result):
     if isinstance(result, dict) and "error" in result:
         print(f"FAIL {name}: {json.dumps(result, ensure_ascii=False)}")
-        sys.exit(f"Abbruch bei {name}")
+        sys.exit(f"aborted at {name}")
     keys = ("revision", "changed", "canUndo", "patternCount", "playing", "index")
     brief = {k: v for k, v in result.items() if k in keys}
     print(f"ok   {name}: {json.dumps(brief, ensure_ascii=False)}", flush=True)
@@ -30,8 +30,8 @@ def step(name, result):
 
 
 def note(start, key, velocity=0.8):
-    """Note mit ALLEN Pflichtfeldern der Doku (replace_notes verlangt sie;
-    slide/porta sind bool, colour/group vorzeichenlos)."""
+    """Note with ALL the fields the spec requires (replace_notes demands them;
+    slide/porta are bool, colour/group unsigned)."""
     return {
         "start": start, "length": 240, "channel": 0, "key": key,
         "velocity": velocity, "pan": 0.0, "muted": False, "finePitch": 0.0,
@@ -44,11 +44,11 @@ def note(start, key, velocity=0.8):
 
 st = step("status", server.lynx_status())
 bpm0 = st["bpm"]
-# Aufräumen: Reste früherer Rides per undo zuruecknehmen (patternCount -> 1)
+# Tidy up: undo the leftovers of earlier rides (patternCount -> 1)
 while st.get("patternCount", 1) > 1:
     st = step("cleanup undo", server.lynx_history(action="undo"))
     if not st.get("changed", True):
-        sys.exit("cleanup-undo ohne Fortschritt — manuell prüfen")
+        sys.exit("cleanup undo made no progress, check manually")
 
 step("session", server.lynx_session())
 step("summary read", server.lynx_read(scope="summary"))
@@ -61,37 +61,37 @@ step("notes_replace", server.lynx_notes_replace(pattern_index=pidx, notes=notes)
 back = step("pattern_notes read",
             server.lynx_read(scope="pattern_notes", pattern_index=pidx))
 assert [(n["start"], n["key"]) for n in back.get("notes", [])][:4] == \
-       [(0, 36), (480, 41), (960, 48), (1440, 41)], "notes nicht wie geschrieben"
+       [(0, 36), (480, 41), (960, 48), (1440, 41)], "notes are not what was written"
 
-# Patch: tempo + Name in EINER Transaktion = EIN Undo (M5). Vorher frischer
-# Vollread, denn jeder Write verbraucht den Snapshot.
-step("summary fresh (für patch)", server.lynx_read(scope="summary"))
+# Patch: tempo + name in ONE transaction = ONE undo (M5). Before that a fresh
+# full read, because every write consumes the snapshot.
+step("summary fresh for the patch", server.lynx_read(scope="summary"))
 patch = [
     {"op": "test", "path": "/bpm", "value": bpm0},
     {"op": "replace", "path": "/bpm", "value": 138.0},
     {"op": "replace", "path": f"/patterns/{pidx}/name", "value": "Ride-Patched"},
 ]
 pr = step("patch (tempo+rename, 1 undo)", server.lynx_patch(patch))
-assert pr["revision"] == back["revision"] + 1, "patch war mehr als 1 Undo-Schritt"
+assert pr["revision"] == back["revision"] + 1, "the patch was more than 1 undo step"
 
 step("transport play", server.lynx_transport(action="play"))
 time.sleep(1.5)
 step("transport stop", server.lynx_transport(action="stop"))
 
-# Undo-Ritt: echte Schritte an `changed` erkennen (No-op-undos erhöhen nichts)
+# Undo ride: real steps show up in `changed` (no-op undos add nothing)
 steps = 0
 r = server.lynx_session()
 while r.get("canUndo"):
     r = step(f"undo {steps + 1}", server.lynx_history(action="undo"))
     steps += 1
-    assert steps < 50, "undo-Ritt ohne Ende"
-print(f"     {steps} Undo-Schritte für create+notes+patch+play-Spur erwartet >= 3")
-assert steps >= 3, "weniger Undos als Writes — Schritte zusammengefallen?"
+    assert steps < 50, "undo ride without end"
+print(f"     {steps} undo steps for the track, expected >= 3")
+assert steps >= 3, "fewer undos than writes, steps collapsed together?"
 
-ses = step("session nach undos", server.lynx_session())
+ses = step("session after undos", server.lynx_session())
 assert ses["patternCount"] == 1 and ses["bpm"] == bpm0, \
-    "Zielzustand nach Undos nicht erreicht"
+    "target state not reached after undos"
 
 step("redo 1", server.lynx_history(action="redo"))
-step("undo erneut", server.lynx_history(action="undo"))
-print("RITT OK")
+step("undo again", server.lynx_history(action="undo"))
+print("RIDE OK")

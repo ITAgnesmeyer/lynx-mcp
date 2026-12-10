@@ -1,22 +1,22 @@
-"""lynx-mcp Test-Host: startet/beendet LYNX.exe für Tests mit Remote Control.
+"""lynx-mcp test host: starts/stops LYNX.exe for tests with Remote Control.
 
-LYNX wird abgekoppelt (detached) vom Tool-Prozess mit der Umgebungsvariable
-LYNX_CONTROL_ENABLED=1 gestartet. Die PID wird in einer State-Datei
-(%LOCALAPPDATA%\\lynx-mcp\\testhost.json) festgehalten, damit `stop` ausschließlich
-von diesem Tool gestartete Instanzen beendet — nie eine fremde Instanz.
+LYNX is launched detached from the tool process with the environment variable
+LYNX_CONTROL_ENABLED=1. The PID is recorded in a state file
+(%LOCALAPPDATA%\\lynx-mcp\\testhost.json) so that `stop` only ever terminates
+instances started by this tool - never someone else's instance.
 
-Nur für Testzwecke; ersetzt keine Produkthinweise zum Aktivieren von
-Remote Control in LYNX (Settings → General → Remote control).
+For testing only; it is not a product hint on how to enable Remote Control in
+LYNX (Settings -> General -> Remote control).
 
-Verwendung:
-    python -m lynx_mcp.testhost start [--exe PFAD] [--projekt DATEI]
-                                      [--no-wait] [--timeout SEK]
-    python -m lynx_mcp.testhost stop  [--force] [--timeout SEK]
+Usage:
+    python -m lynx_mcp.testhost start [--exe PATH] [--projekt FILE]
+                                      [--no-wait] [--timeout SEC]
+    python -m lynx_mcp.testhost stop  [--force] [--timeout SEC]
     python -m lynx_mcp.testhost status
 
-Env: LYNX_EXE             Pfad zu LYNX.exe (ohne Angabe werden die üblichen
-                               Installationsorte gesucht, s. _candidate_exes)
-     LYNX_CONTROL_DISCOVERY   Discovery-Datei (Default %APPDATA%\\LYNX\\control)
+Env: LYNX_EXE                 path to LYNX.exe (without it, the usual install
+                               locations are searched, see _candidate_exes)
+     LYNX_CONTROL_DISCOVERY   discovery file (default %APPDATA%\\LYNX\\control)
 """
 
 from __future__ import annotations
@@ -37,10 +37,10 @@ PROCESS_IMAGE = "LYNX.exe"
 
 
 def _candidate_exes() -> list[Path]:
-    """Übliche Installationsorte — nur aus OS-Variablen, ohne feste Laufwerksbuchstaben.
+    """Usual install locations - from OS variables only, no fixed drive letters.
 
-    Per-User-Installer landen unter %LOCALAPPDATA%\\Programs, systemweite unter
-    %ProgramFiles%; LYNX installiert beides nach <base>\\LYNX\\LYNX.exe.
+    Per-user installers land under %LOCALAPPDATA%\\Programs, system-wide ones
+    under %ProgramFiles%; LYNX installs both as <base>\\LYNX\\LYNX.exe.
     """
     cands = []
     for var in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"):
@@ -82,7 +82,7 @@ def _clear_state() -> None:
 
 
 def _exe_path(cli_value: str | None = None) -> Path | None:
-    """LYNX.exe-Auflösung: --exe > Env LYNX_EXE > State-Datei > Installationsorte."""
+    """Resolves LYNX.exe: --exe > env LYNX_EXE > state file > install locations."""
     if cli_value:
         return Path(cli_value)
     env = os.environ.get("LYNX_EXE")
@@ -95,12 +95,12 @@ def _exe_path(cli_value: str | None = None) -> Path | None:
 
 
 def _process_image(pid: int) -> str | None:
-    """Bildname des Prozesses (Windows: tasklist), None falls tot/unbekannt."""
+    """Image name of the process (Windows: tasklist), None if dead/unknown."""
     return client.process_image(pid)
 
 
 def _is_our_instance(state: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
-    """Living proof: aufzeichnete PID läuft noch UND ist dasselbe LYNX.exe."""
+    """Living proof: the recorded PID still runs AND is the same LYNX.exe."""
     if not state or not state.get("pid"):
         return False
     pid = int(state["pid"])
@@ -110,10 +110,10 @@ def _is_our_instance(state: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
 
 
 def _wait_ready(timeout: float, expect_pid: int | None = None) -> dict[str, Any] | None:
-    """Wartet auf eine frische Discovery-Datei; None bei Timeout.
+    """Waits for a fresh discovery file; None on timeout.
 
-    Eine liegengebliebene (verwaiste) Datei von einem früheren Run wird nicht
-    akzeptiert: Ihre Listener-pid muss uns gehören oder ein lebender Prozess sein.
+    A file left behind (orphaned) by an earlier run is not accepted: its
+    listener pid must either be ours or a live process.
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -126,28 +126,28 @@ def _wait_ready(timeout: float, expect_pid: int | None = None) -> dict[str, Any]
             if expect_pid is None or lpid == expect_pid:
                 return info
             if lpid and _process_image(int(lpid)) is not None:
-                return info  # fremde, aber lebende Instanz
+                return info  # foreign but living instance
         time.sleep(0.25)
     return None
 
 
-# --- Befehle ---------------------------------------------------------------
+# --- commands ---------------------------------------------------------------
 
 def cmd_start(args: argparse.Namespace) -> int:
     state = _read_state()
     if _is_our_instance(state):
-        print(f"LYNX läuft bereits (PID {state['pid']}, von testhost gestartet).")
+        print(f"LYNX is already running (PID {state['pid']}, started by testhost).")
         return 0
 
     exe = _exe_path(args.exe)
     if exe is None:
-        print("FEHLER: LYNX.exe nicht auffindbar — Pfad über Env LYNX_EXE oder "
-              "--exe setzen (geprüft wurden %LOCALAPPDATA%/%ProgramFiles% unter "
+        print("ERROR: LYNX.exe not found - set the path via env LYNX_EXE or "
+              "--exe (checked %LOCALAPPDATA%/%ProgramFiles% under "
               "LYNX[/Programs]).", file=sys.stderr)
         return 1
     if not exe.is_file():
-        print(f"FEHLER: LYNX.exe nicht gefunden: {exe}", file=sys.stderr)
-        print("Pfad mit --exe oder Env LYNX_EXE setzen.", file=sys.stderr)
+        print(f"ERROR: LYNX.exe not found: {exe}", file=sys.stderr)
+        print("Set the path with --exe or env LYNX_EXE.", file=sys.stderr)
         return 1
 
     env = dict(os.environ, LYNX_CONTROL_ENABLED="1")
@@ -168,30 +168,31 @@ def cmd_start(args: argparse.Namespace) -> int:
             creationflags=flags, **kwargs,
         )
     _write_state({"pid": proc.pid, "exe": str(exe), "started": time.time()})
-    print(f"LYNX gestartet (PID {proc.pid}), Remote Control via "
-          f"LYNX_CONTROL_ENABLED=1 erzwungen. Log: {_log_file()}")
+    print(f"LYNX started (PID {proc.pid}), Remote Control forced via "
+          f"LYNX_CONTROL_ENABLED=1. Log: {_log_file()}")
     if args.no_wait:
         return 0
     info = _wait_ready(args.timeout, expect_pid=proc.pid)
     if info is None:
-        print(f"WARNUNG: Discovery-Datei nicht erschienen nach {args.timeout}s — "
-              "läuft der Remote-Control-Listener? (testhost status)", file=sys.stderr)
+        print(f"WARNING: discovery file did not appear after {args.timeout}s - "
+              "is the Remote Control listener running? (testhost status)",
+              file=sys.stderr)
         return 1
-    match = "stimmt überein" if info.get("pid") == proc.pid else "ACHTUNG: abweicht"
-    print(f"Bereit: Discovery {info['protocol']}, Port {info['port']}, "
-          f"Listener-pid {info['pid']} ({match} mit {proc.pid}).")
+    match = "matches" if info.get("pid") == proc.pid else "WARNING: differs"
+    print(f"Ready: discovery {info['protocol']}, port {info['port']}, "
+          f"listener pid {info['pid']} ({match} with {proc.pid}).")
     return 0
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
     state = _read_state()
     if state is None:
-        print("Keine von testhost gestartete Instanz bekannt (nichts zu tun).")
+        print("No instance started by testhost is known (nothing to do).")
         return 0
     pid = int(state["pid"])
     if not _is_our_instance(state):
-        print(f"State-Datei nennt PID {pid}, aber dort läuft kein (mehr) unser "
-              "LYNX-Prozess — State verworfen, kein Prozess beendet.")
+        print(f"The state file names PID {pid}, but our LYNX process is not "
+              "running there anymore - state discarded, no process terminated.")
         _clear_state()
         return 0
 
@@ -207,70 +208,70 @@ def cmd_stop(args: argparse.Namespace) -> int:
             break
         time.sleep(0.25)
     else:
-        # Graceful kam nicht durch (z. B. Dialog) -> harter Schnitt.
+        # graceful attempt did not get through (e.g. a dialog) -> hard cut
         subprocess.run(graceful + ["/F"], capture_output=True, check=False)
         time.sleep(0.5)
     gone = _process_image(pid) is None
     _clear_state()
-    print(f"LYNX (PID {pid}) {'beendet.' if gone else 'Beenden unklar — bitte prüfen.'}")
+    print(f"LYNX (PID {pid}) {'terminated.' if gone else 'termination unclear - please check.'}")
     return 0 if gone else 1
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     state = _read_state()
     running = _is_our_instance(state)
-    print(f"State-Datei : {_state_file()}")
+    print(f"state file  : {_state_file()}")
     if state is None:
-        print("testhost    : keine eigene Instanz aufgezeichnet")
+        print("testhost    : no own instance recorded")
     else:
-        alive = "läuft" if running else "nicht mehr aktiv"
+        alive = "running" if running else "no longer active"
         print(f"testhost    : PID {state['pid']} ({alive}), exe={state.get('exe')}")
     exe = _exe_path()
-    exe_word = (f"{exe} ({'gefunden' if exe.is_file() else 'FEHLT'})"
-                if exe else "nicht gefunden (Env LYNX_EXE oder --exe setzen)")
+    exe_word = (f"{exe} ({'found' if exe.is_file() else 'MISSING'})"
+                if exe else "not found (set env LYNX_EXE or --exe)")
     print(f"LYNX.exe    : {exe_word}")
     disc = client.default_discovery_path()
-    print(f"Discovery   : {disc}")
+    print(f"discovery   : {disc}")
     try:
         info = client.load_discovery(disc)
         listener_alive = info.get("pid") and _process_image(int(info["pid"])) is not None
-        state_word = "LYNX Remote Control aktiv." if listener_alive \
-            else "ACHTUNG: verwaiste Discovery-Datei (Listener-pid lebt nicht)."
-        print(f"              Protokoll {info['protocol']}, Port {info['port']}, "
-              f"Listener-pid {info['pid']} — {state_word}")
+        state_word = "LYNX Remote Control active." if listener_alive \
+            else "WARNING: orphaned discovery file (listener pid not alive)."
+        print(f"              protocol {info['protocol']}, port {info['port']}, "
+              f"listener pid {info['pid']} - {state_word}")
     except client.DiscoveryError as exc:
-        print(f"              nicht verfügbar: {exc}")
+        print(f"              not available: {exc}")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="lynx_mcp.testhost",
-        description="LYNX.exe für Tests starten/beenden (Remote Control via "
+        description="start/stop LYNX.exe for tests (Remote Control via "
                     "LYNX_CONTROL_ENABLED=1).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_start = sub.add_parser("start", help="LYNX detached starten und auf Discovery warten")
+    p_start = sub.add_parser("start", help="launch LYNX detached and wait for discovery")
     p_start.add_argument("--exe",
-                         help="Pfad zu LYNX.exe (Default: Env LYNX_EXE, sonst Suche "
-                              "in den Installationsorten)")
-    p_start.add_argument("--projekt", metavar="DATEI",
-                         help="Projektdatei beim Start öffnen (Best-Effort)")
+                         help="path to LYNX.exe (default: env LYNX_EXE, else a search "
+                              "of the install locations)")
+    p_start.add_argument("--projekt", metavar="FILE",
+                         help="open this project file at startup (best effort)")
     p_start.add_argument("--no-wait", action="store_true",
-                         help="nicht auf die Discovery-Datei warten")
+                         help="do not wait for the discovery file")
     p_start.add_argument("--timeout", type=float, default=30.0,
-                         help="Wartezeit auf Discovery in Sekunden (Default 30)")
+                         help="time to wait for discovery in seconds (default 30)")
     p_start.set_defaults(func=cmd_start)
 
-    p_stop = sub.add_parser("stop", help="die von testhost gestartete Instanz beenden")
+    p_stop = sub.add_parser("stop", help="terminate the instance started by testhost")
     p_stop.add_argument("--force", action="store_true",
-                        help="sofort hart beenden (ohne Schließen-Signal)")
+                        help="terminate hard right away (no close signal)")
     p_stop.add_argument("--timeout", type=float, default=15.0,
-                        help="Gnadenfrist vor hartem Schnitt in Sekunden (Default 15)")
+                        help="grace period before the hard cut, in seconds (default 15)")
     p_stop.set_defaults(func=cmd_stop)
 
-    p_status = sub.add_parser("status", help="Instanz-, exe- und Discovery-Lage zeigen")
+    p_status = sub.add_parser("status", help="show instance, exe and discovery state")
     p_status.set_defaults(func=cmd_status)
 
     args = parser.parse_args(argv)

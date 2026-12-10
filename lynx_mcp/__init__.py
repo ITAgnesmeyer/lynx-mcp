@@ -1,6 +1,6 @@
-"""lynx-mcp — MCP-Server (stdio) für die LYNX-SHARE `lynx-control/1`-API.
+"""lynx-mcp - MCP server (stdio) for the LYNX-SHARE `lynx-control/1` API.
 
-Siehe PLAN.md für Architektur, Tool-Oberfläche und Meilensteine.
+See PLAN.md for architecture, tool surface and milestones.
 """
 
 from importlib.metadata import PackageNotFoundError, version
@@ -9,5 +9,5 @@ __all__ = ["__version__"]
 
 try:
     __version__ = version("lynx-mcp")
-except PackageNotFoundError:  # läuft direkt aus dem Repo ohne Installation
+except PackageNotFoundError:  # running straight from the repo, without install
     __version__ = "0.1.0"

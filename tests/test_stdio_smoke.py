@@ -1,8 +1,8 @@
-"""Integrationstest: echtes lynx-mcp serve über stdio (MCP-Handshake + Tools).
+"""Integration test: real lynx-mcp serve over stdio (MCP handshake + tools).
 
-Der Server wird als Subprozess gestartet; sequentielles Senden/Empfängt
-vermeidet das Race gegen den EOF-Shutdown (ein echter MCP-Client hält die
-Verbindung offen).
+The server starts as a subprocess; sending and receiving sequentially
+avoids the race with the EOF shutdown (a real MCP client keeps the
+link open).
 """
 
 import json
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("mcp", reason="MCP-SDK erforderlich für den Stdio-Smoke")
+pytest.importorskip("mcp", reason="the MCP SDK is required for this smoke test")
 
 
 def _send(proc, msg):
@@ -27,16 +27,16 @@ def _recv(proc, expect_id, timeout=30.0):
     while time.monotonic() < deadline:
         line = proc.stdout.readline()
         if not line:
-            pytest.fail(f"EOF vor Antwort auf id={expect_id}")
+            pytest.fail(f"EOF before the reply to id={expect_id}")
         if line.strip():
             d = json.loads(line)
             if d.get("id") == expect_id:
                 return d
-    pytest.fail(f"Timeout auf Antwort id={expect_id}")
+    pytest.fail(f"timeout waiting for the reply to id={expect_id}")
 
 
 def test_stdio_handshake_and_tools(tmp_path):
-    # Isolierte Discovery-Datei: Test hängt nicht an einer laufenden LYNX-Instanz.
+    # Isolated discovery file: the test must not attach to a running LYNX.
     discovery = tmp_path / "connection.json"
     discovery.write_text('{"protocol": "lynx-control/1"}')
 
@@ -66,7 +66,7 @@ def test_stdio_handshake_and_tools(tmp_path):
         tools = {t["name"] for t in _recv(proc, 2)["result"]["tools"]}
         assert {"lynx_describe", "lynx_status"} <= tools
 
-        # Lynx-Instanz laeuft hier nicht: Tools muessen freundlich statt Crash antworten.
+        # No LYNX instance runs here: the tools must answer politely, not crash.
         _send(proc, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                      "params": {"name": "lynx_status", "arguments": {}}})
         call = _recv(proc, 3)
