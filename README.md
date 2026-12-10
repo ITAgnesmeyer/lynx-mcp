@@ -89,7 +89,7 @@ uv run python -m lynx_mcp.testhost stop      # only the instance started by test
   without one, testhost only searches the usual install locations
   (`%LOCALAPPDATA%\Programs\LYNX`, `%ProgramFiles%\LYNX`). For a **portable**
   installation (non-standard location), `setx LYNX_EXE "D:\path\to\LYNX.exe"`
-  suffices. A project file can optionally be passed with `--projekt`.
+  suffices. A project file can optionally be passed with `--project` (`--projekt` still works).
 - Snapshots (`lynx_snapshot`) and export working files land in `out/` inside a
   source checkout, otherwise in `%LOCALAPPDATA%\lynx-mcp\out` — freely
   selectable via env `LYNX_MCP_OUT_DIR`; more important as the agent's tool:

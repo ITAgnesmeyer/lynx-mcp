@@ -9,7 +9,7 @@ For testing only; it is not a product hint on how to enable Remote Control in
 LYNX (Settings -> General -> Remote control).
 
 Usage:
-    python -m lynx_mcp.testhost start [--exe PATH] [--projekt FILE]
+    python -m lynx_mcp.testhost start [--exe PATH] [--project FILE]
                                       [--no-wait] [--timeout SEC]
     python -m lynx_mcp.testhost stop  [--force] [--timeout SEC]
     python -m lynx_mcp.testhost status
@@ -152,8 +152,8 @@ def cmd_start(args: argparse.Namespace) -> int:
 
     env = dict(os.environ, LYNX_CONTROL_ENABLED="1")
     argv = [str(exe)]
-    if args.projekt:
-        argv.append(str(args.projekt))
+    if args.project_file:
+        argv.append(str(args.project_file))
     _data_dir().mkdir(parents=True, exist_ok=True)
     with _log_file().open("ab") as log:
         flags = 0
@@ -256,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
     p_start.add_argument("--exe",
                          help="path to LYNX.exe (default: env LYNX_EXE, else a search "
                               "of the install locations)")
-    p_start.add_argument("--projekt", metavar="FILE",
+    p_start.add_argument("--project", "--projekt", dest="project_file", metavar="FILE",
                          help="open this project file at startup (best effort)")
     p_start.add_argument("--no-wait", action="store_true",
                          help="do not wait for the discovery file")

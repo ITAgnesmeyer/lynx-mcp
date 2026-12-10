@@ -54,4 +54,4 @@ jobs:
       - name: Wheel/SDist bauen und als lauffähig prüfen
         run: |
           uv build
-          uvx --from dist/lynx_mcp-0.1.0-py3-none-any.whl lynx-mcp --help
+          WHEEL=$(ls dist/lynx_mcp-*.whl) && uvx --from "$WHEEL" lynx-mcp --help

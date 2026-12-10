@@ -88,7 +88,7 @@ uv run python -m lynx_mcp.testhost stop          # nur die von testhost gestarte
   gesetzt; ohne Angabe sucht testhost nur die üblichen Installationsorte
   (`%LOCALAPPDATA%\Programs\LYNX`, `%ProgramFiles%\LYNX`). Bei **portabler**
   Installation (kein Standardort) genügt `setx LYNX_EXE "D:\pfad\zu\LYNX.exe"`.
-  Eine Projektdatei lässt sich optional mit `--projekt` übergeben.
+  Eine Projektdatei lässt sich optional mit `--project` übergeben (`--projekt` weiterhin).
 - Snapshots (`lynx_snapshot`) und Export-Arbeitsdateien landen im Quellen-Checkout
   unter `out/`, sonst unter `%LOCALAPPDATA%\lynx-mcp\out` — mit Env
   `LYNX_MCP_OUT_DIR` frei wählbar; als Werkzeug des Agenten wichtiger: beide

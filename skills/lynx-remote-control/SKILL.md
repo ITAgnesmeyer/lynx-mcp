@@ -126,7 +126,7 @@ keine festgeschriebene Voreinstellung (Agenten-Richtlinien greifen davor);
 Arbeitsdateien bleiben im Standard-Arbeitsordner:
 
 ```
-lynx_export format=mp3 end_ticks=30720 out_dir="D:\musik\projekt" filename="hoerprobe"
+lynx_export format=mp3 end_ticks=30720 out_dir="D:\music\project" filename="preview"
 ```
 
 **Projekt wechseln** geht nur über Neustart:
@@ -134,7 +134,7 @@ lynx_export format=mp3 end_ticks=30720 out_dir="D:\musik\projekt" filename="hoer
 ```
 lynx_transport action=stop
 → NUTZER muss in der UI speichern (Strg+S) — es gibt keinen save-Ops!
-testhost stop && testhost start --projekt D:\pfad\song.lynx
+testhost stop && testhost start --project D:\path\song.lynx
 lynx_describe                     # neue Instanz: epoch/revision sind neu
 ```
 
