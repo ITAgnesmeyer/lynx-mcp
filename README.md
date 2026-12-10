@@ -60,13 +60,15 @@ bump the version with every release or start the checkout with `uv run
 ```
 
 (`--from` is no longer needed once the package is installable from PyPI; all
-environment variables are optional — see the Test Host section for defaults.)
+environment variables are optional — see the Test Host section for defaults.
+`LYNX_MCP_ALLOW_HOST: "1"` is deliberately **not** in the defaults — it opts
+the server into starting/stopping LYNX via `lynx_host`.)
 
 ### Skill for agents (optional)
 
 [`skills/lynx-remote-control/SKILL.md`](skills/lynx-remote-control/SKILL.md)
 is the workflow skill for that file set (OpenCode/Claude Code format), written in
-English so any model can act on it: the choreography of all 34 tools in tables,
+English so any model can act on it: the choreography of all 35 tools in tables,
 an error vocabulary, ten worked recipes and a troubleshooting section. MCP
 clients without skill support don't need it — the rules are also in the tool
 descriptions.
@@ -112,6 +114,12 @@ uv run python -m lynx_mcp.testhost stop      # only the instance started by test
   (PID state file + image-name check against PID reuse).
 - Stale discovery files (LYNX exited without cleanup) are detected by
   `start`/`status`/`probe` via the dead listener PID.
+- **Host control as a tool:** set `LYNX_MCP_ALLOW_HOST=1` in the MCP server's
+  env and `lynx_host(action="start"|"stop"|"status")` runs the three verbs of
+  this CLI in-process — start never launches a second LYNX (live foreign
+  instances answer `foreign_running`), stop only ever terminates the instance
+  testhost itself started. Without the env the tool answers `host_disabled`
+  and the CLI path stays the only way in.
 
 ## CLI
 
@@ -130,7 +138,8 @@ All 29 ops of build `0.1.31.1` are covered by 29 MCP tools (live verified,
 most recently on build `0.1.34`); two more do local file work without an op:
 `lynx_export` (headless export via LYNX.exe, cleanly derivable from the API)
 and `lynx_project_create` (new native `.lynx` projects, see below). Three more
-use LYNX's `--demo` automation mode (4 extra ops, 58 total):
+use LYNX's `--demo` automation mode (4 extra ops, 58 total), and one runs the
+test host itself (opt-in via env `LYNX_MCP_ALLOW_HOST=1`):
 
 | Area | Tools |
 | --- | --- |
@@ -142,6 +151,7 @@ use LYNX's `--demo` automation mode (4 extra ops, 58 total):
 | Export | `lynx_export` (audio render: wav/flac/ogg/mp3/aif/m4a; `start_ticks`/`end_ticks` as range, `out_dir`/`filename` as target) |
 | Project files | `lynx_project_create` (new native `.lynx`: empty, or one audio track per `wav`/`aif`/`flac`; no connection needed) |
 | Demo mode (`--demo`) | `lynx_save` (save/Save-as, no Ctrl+S) · `lynx_project_open` (open a project, guarded) · `lynx_mixer_route` (route/sidechain between Mixer strips) |
+| Host control (`LYNX_MCP_ALLOW_HOST=1`) | `lynx_host` (start/stop/status of the testhost instance: `project` opened at startup, `demo` flag, never a second LYNX, stop only its own instance) |
 
 The server sets the fence triple (`expectedProjectId`/`expectedEpoch`/
 `expectedRevision`) **itself** from the most recently observed read — write

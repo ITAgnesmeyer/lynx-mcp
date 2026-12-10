@@ -912,3 +912,46 @@ def test_export_skips_live_without_demo_ops(mock, tmp_path, monkeypatch):
     assert r["error"] == "no_exe"       # plain offline chain as before
     assert not [q for q in mock.requests if q["op"] == "file.export"]
 
+
+# --- lynx_host (opt-in testhost tool) -------------------------------------------
+
+def test_host_disabled_without_opt_in(mock, monkeypatch):
+    monkeypatch.delenv("LYNX_MCP_ALLOW_HOST", raising=False)
+    r = server.lynx_host(action="status")
+    assert r["error"] == "host_disabled" and "LYNX_MCP_ALLOW_HOST" in r["detail"]
+    assert server.lynx_host(action="teleport")["error"] == "invalid"
+    assert mock.requests == []          # nothing sent, nothing launched
+
+
+def test_host_start_validation_and_passthrough(mock, monkeypatch):
+    monkeypatch.setenv("LYNX_MCP_ALLOW_HOST", "1")
+    calls = {}
+
+    def fake_start(exe=None, project_file=None, demo=False, timeout=30.0):
+        calls.update(exe=exe, project_file=project_file, demo=demo)
+        return {"ok": True, "action": "start", "started": True, "pid": 4242,
+                "ready": True}
+    monkeypatch.setattr(server.testhost, "start", fake_start)
+    assert server.lynx_host("start", project="rel.lynx")["error"] == "invalid"
+    assert calls == {}
+    r = server.lynx_host("start", demo=True, timeout_s=999)
+    assert r["started"] is True and r["pid"] == 4242
+    assert calls == {"exe": None, "project_file": None, "demo": True}
+    assert server._fence.state.snapshot_id is None
+    server._fence.stale_reason = None   # the guard flag is not sticky here
+
+
+def test_host_stop_marks_the_fence_stale(mock, monkeypatch):
+    monkeypatch.setenv("LYNX_MCP_ALLOW_HOST", "true")
+    seen = {}
+
+    def fake_stop(force=False, timeout=15.0):
+        seen.update(force=force, timeout=timeout)
+        return {"ok": True, "action": "stop", "terminated": True, "pid": 1}
+    monkeypatch.setattr(server.testhost, "stop", fake_stop)
+    r = server.lynx_host("stop", force=True, timeout_s=200)   # capped at 120
+    assert r["terminated"] is True
+    assert seen == {"force": True, "timeout": 120.0}
+    assert server._fence.stale_reason == "host-stop"
+    server._fence.stale_reason = None
+

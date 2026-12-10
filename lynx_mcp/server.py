@@ -6,6 +6,10 @@ Write operations require stopped playback and a fresh fence triple
 (projectId/epoch/revision -- set server-side, never by the caller);
 never automatically repeat an `uncertain` error; after a structural change
 always read again; patches never touch assets/paths/plugin states (allowlist).
+With LYNX running `--demo` four more ops appear (file.save, ui.open,
+file.export, mixer.route -> 58 total); this package adds lynx_save,
+lynx_project_open, lynx_mixer_route and the live export path for them, plus
+local file work (lynx_project_create) and the opt-in host tool lynx_host.
 
 Token discipline: discovery is only read inside the client; the token appears in
 no response, no log, no schema. stdout belongs to the MCP protocol.
@@ -1492,8 +1496,9 @@ def lynx_project_create(out_dir: str | None = None, filename: str | None = None,
     out_dir (absolute, ~ allowed) defaults to the work folder; filename is a
     plain stem (max 96 characters); together they give <file>.lynx. An
     existing file answers `exists` unless overwrite=true. Nothing launches:
-    to open it in LYNX use the testhost CLI (see the skill) -- the server
-    itself never starts LYNX. Reply: file, tracks, bpm, clips[]."""
+    open it with `lynx_host(action="start", project=...)` where host control
+    is enabled, otherwise with the testhost CLI (see the skill). Reply: file,
+    tracks, bpm, clips[]."""
     try:
         target_dir = _dir_arg(out_dir)
         stem = _name_arg(filename)
@@ -1533,3 +1538,55 @@ def lynx_project_create(out_dir: str | None = None, filename: str | None = None,
     return {"ok": True, "file": str(target), "project": target.stem,
             "tracks": len(files), "bpm": float(doc["bpm"]),
             "beatsPerBar": doc["beatsPerBar"], "clips": clips}
+
+
+# --- Host control (testhost as a tool, env-gated) -------------------------------
+
+@mcp.tool()
+def lynx_host(action: str = "status", exe: str | None = None,
+              project: str | None = None, demo: bool = False,
+              force: bool = False, timeout_s: float = 30.0) -> dict[str, Any]:
+    """Start/stop/inspect the test instance through the testhost (opt-in).
+
+    Off unless the server was launched with env LYNX_MCP_ALLOW_HOST=1 --
+    without it every action answers error host_disabled. This is the one
+    deliberate exception to the rule that the server never touches the LYNX
+    process. action=status: pure read (own instance, exe, discovery).
+    action=start: launches LYNX detached with Remote Control forced; an
+    already-running own instance answers already_running, a foreign live
+    instance answers foreign_running (never a second LYNX). demo=true adds
+    --demo (the demo-mode tools need it); project = absolute existing .lynx
+    file to open at startup (it must be the first argument, the tool keeps
+    that order). timeout_s bounds the wait for the discovery file.
+    action=stop: terminates ONLY the instance testhost started itself
+    (PID state file + image-name check) -- never a LYNX the user opened;
+    force=true cuts hard, otherwise a stuck dialog reports uncertain.
+    Never repeats a start blindly after an uncertain answer -- check status."""
+    if action not in ("start", "stop", "status"):
+        return {"error": "invalid",
+                "detail": "action must be start|stop|status"}
+    if os.environ.get("LYNX_MCP_ALLOW_HOST", "") not in ("1", "true", "yes"):
+        return {"error": "host_disabled",
+                "detail": "host control is off -- launch the server with env "
+                          "LYNX_MCP_ALLOW_HOST=1 to allow lynx_host (see "
+                          "README); meanwhile: python -m lynx_mcp.testhost "
+                          f"{action}"}
+    if action == "stop":
+        r = testhost.stop(force=force, timeout=min(120.0, max(5.0, timeout_s)))
+        _fence.mark_stale("host-stop")   # any connection died with it
+        return r
+    if action == "status":
+        return testhost.status()
+    if project is not None:
+        try:
+            p = _abs_project_path(project, (".lynx",))
+        except ValueError as exc:
+            return {"error": "invalid", "detail": str(exc)}
+        if not p.is_file():
+            return {"error": "invalid", "detail": f"no such file: {p}"}
+        project = str(p)
+    r = testhost.start(exe=exe, project_file=project, demo=demo,
+                       timeout=min(600.0, max(5.0, timeout_s)))
+    if r.get("started") or r.get("already_running"):
+        _fence.mark_stale("host-start")  # a new project needs a fresh read
+    return r

@@ -57,7 +57,7 @@ token.
 7. **Replies are capped** at roughly 200 KiB. A large answer comes back as
    `{"truncated": true, ...}` -- then read to disk (`lynx_snapshot`) or paginate.
 
-## Tool map (34 tools)
+## Tool map (35 tools)
 
 ### Observe -- no side effects
 
@@ -127,20 +127,27 @@ file and routing ops. `lynx_describe()` lists them when present; without
 | `lynx_project_open(path, discard_unsaved=false, timeout_s=120)` | Opens a project through `ui.open` (`.lynx` and the import formats `.flp`/`.als`/`.flm`/`.dawproject`/`.band`/`.blx`). LYNX never asks the open project, so the tool **refuses while changes are unsaved** (`unsaved_changes`) unless `discard_unsaved=true`. The fence is refreshed from the opened project; a long load that outlives LYNX's 5 s watchdog is awaited, not re-sent. |
 | `lynx_mixer_route(from_index, to_index, kind="route", level?)` | Routes one Mixer strip to another in **one undo step** (`mixer.route`): `route`/`routeOnly`/`sidechain`/`sidechainOnly`, 0 = Master (sidechains need an insert as target), `level` 0..1.25 linear for the route kinds. Loop routes are refused by LYNX. Reply carries the from track's sends. |
 
+### Host control -- only with env `LYNX_MCP_ALLOW_HOST=1`
+
+| Tool | Contract |
+|---|---|
+| `lynx_host(action="status", exe?, project?, demo=false, force=false, timeout_s=30)` | Runs the testhost CLI in-process. `status`: own instance, exe, discovery (pure read). `start`: launches LYNX detached with Remote Control forced -- `already_running` for your own instance, `foreign_running` for a live LYNX you did not start (never a second one); `demo=true` adds `--demo` (the demo tools need it), `project` (absolute `.lynx`) opens at startup. `stop`: terminates **only** the instance testhost started (never a user-opened LYNX); `force=true` cuts hard, a stuck dialog answers `terminated: false` -- then say so, do not repeat. Without the env every action answers `host_disabled` and the CLI (`python -m lynx_mcp.testhost ...`) is the only way in. |
+
 ## Error vocabulary
 
 Tools answer with plain JSON and treat an `"error"` key as the failure signal.
 
 | `error` | Meaning | What you do |
 |---|---|---|
-| `not_running` | No usable discovery file (LYNX closed, or Remote Control off). | Ask the user to start LYNX and enable Remote Control. Never launch LYNX yourself. |
+| `not_running` | No usable discovery file (LYNX closed, or Remote Control off). | Ask the user to start LYNX and enable Remote Control; with host control enabled (`LYNX_MCP_ALLOW_HOST=1`) `lynx_host(action="start")` is the single-call way. |
 | `stale_fence` | The state was never read or is no longer valid. | `lynx_status` or `lynx_read scope=summary`, then re-plan. |
 | `changed` | The project moved since your read. | Refresh and re-plan -- do not resend blindly. |
 | `uncertain: true` | Result unknown. | **Neither write again nor roll back.** Read, then decide. |
 | `no_snapshot` | A full read is missing for this call. | `lynx_read scope=summary` or `lynx_snapshot`, then retry. |
 | `invalid` | Argument rejected locally, nothing was transmitted. | Fix the argument -- `detail` names the limit -- then repeat. |
 | `unsupported` | This build lacks the op. | `lynx_describe()`; fall back to `lynx_patch`. |
-| `demo_mode` | The op needs LYNX's `--demo` automation mode (save/open/route tools, live export). | Ask for a demo-mode start (`testhost start --demo`) or fall back: the user's Ctrl+S, File > Open, or the offline export chain. |
+| `demo_mode` | The op needs LYNX's `--demo` automation mode (save/open/route tools, live export). | Ask for a demo-mode start (`testhost start --demo`, or `lynx_host(action="start", demo=true)` where enabled) or fall back: the user's Ctrl+S, File > Open, or the offline export chain. |
+| `host_disabled` | `lynx_host` is off (env `LYNX_MCP_ALLOW_HOST` not set on the server). | Use the CLI path (`python -m lynx_mcp.testhost ...`) or ask the user to enable it in the MCP config. |
 | `busy` | LYNX is busy (playback or recording). | `lynx_transport action=stop`, or wait. |
 | `protocol` | Wire or framing fault. | Re-read; if it persists, stop and report to the user. |
 | `truncated: true` | Reply exceeded the size cap. | `lynx_snapshot` to disk, or paginate with `offset`/`limit`. |
@@ -293,7 +300,9 @@ work locally.
 
 ## Limits and what this server will not do
 
-- It never starts, restarts or terminates LYNX. Only `lynx_transport` touches
+- It never starts, restarts or terminates LYNX -- the exception is the opt-in
+  `lynx_host` (env `LYNX_MCP_ALLOW_HOST=1`), which only ever touches the
+  instance the testhost itself started. Only `lynx_transport` touches
   playback, and `lynx_export` spawns a separate headless render process (in
   demo mode it renders inside the running instance instead, no extra process).
   Demo mode adds file save/open and mixer routing -- never project deletion.
@@ -320,3 +329,6 @@ python -m lynx_mcp.testhost stop [--force]
 `--demo` starts LYNX in developer automation mode (`LYNX.exe --demo`): the
 API gains `file.save`/`ui.open`/`file.export`/`mixer.route` and the tools
 `lynx_save`, `lynx_project_open`, `lynx_mixer_route` and the live export path.
+Where the MCP server runs with env `LYNX_MCP_ALLOW_HOST=1`, the tool
+`lynx_host(action="start"|"stop"|"status")` performs all of this in one call
+without a terminal.

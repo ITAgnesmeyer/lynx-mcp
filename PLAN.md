@@ -89,7 +89,10 @@ schreibt, weil das Protokoll weder `project.new` noch Asset-Import kennt.
 Mit LYNX im `--demo`-Modus (Entwickler-Automatisierung, Doku `DEMO_MODE.md`)
 kommen vier Extra-Ops hinzu (58 gesamt) — abgedeckt als `lynx_save`,
 `lynx_project_open`, `lynx_mixer_route` und der Live-Zweig von `lynx_export`;
-ohne `--demo` antworten diese Tools mit `demo_mode`.
+ohne `--demo` antworten diese Tools mit `demo_mode`. Mit Env
+`LYNX_MCP_ALLOW_HOST=1` schließlich startet/beendet der Server den Test-Host
+selbst als Tool (`lynx_host`) — der bewusste Bruch der Regel, dass der Server
+nie an den LYNX-Prozess fasst, und auch dann nur an die eigene Instanz.
 
 | Tool | Wrapper um | Bemerkung |
 |---|---|---|
@@ -124,6 +127,7 @@ ohne `--demo` antworten diese Tools mit `demo_mode`.
 | `lynx_save` | `file.save` (Demo) | Speichern ohne Dialog: ohne `path` die eigene Datei (Untitled braucht `path`), mit `path` Save-as (absolut, `.lynx`; bestehende andere Datei braucht `overwrite`); `new_version` = Speichere neue Version, schließt `path` aus; nur Persistenz — Revision/Undo bleiben unberührt |
 | `lynx_project_open` | `ui.open` (Demo) | Projekt/Import öffnen (`.lynx/.flp/.als/.flm/.dawproject/.band/.blx`); verweigert bei ungespeicherten Änderungen (`unsaved_changes`, außer `discard_unsaved`); Fence wird nach dem Laden neu eingelesen; langer Load nach Watchdog-Timeout wird gepollt, nie wiederholt gesendet |
 | `lynx_mixer_route` | `mixer.route` (Demo) | Routing zwischen Mixer-Indices (0 = Master) in 1 Undo: `kind` route/routeOnly/sidechain/sidechainOnly, `level` 0..1.25 linear; Bereichs-Check gegen `session.inspect`, Sidechain-Ziel ≠ Master vor dem Call |
+| `lynx_host` | kein Op — testhost-Funktionen im Serverprozess | Start/Stopp/Lage der Test-Instanz; nur mit Env `LYNX_MCP_ALLOW_HOST=1` (sonst `host_disabled`); start startet nie ein zweites LYNX (`foreign_running`-Prüfung über die Discovery-PID), stop beendet nur die eigene Instanz (PID-State + Bildname); `project` (absolut, `.lynx`) und `demo=true` wie beim CLI |
 
 Live-verifizierte Protokoll-Details (Probing Nov 2026, Build 0.1.31.1; Ritt
 Dez 2026, Build 0.1.33):
