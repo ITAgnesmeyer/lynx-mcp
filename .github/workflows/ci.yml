@@ -55,3 +55,48 @@ jobs:
         run: |
           uv build
           WHEEL=$(ls dist/lynx_mcp-*.whl) && uvx --from "$WHEEL" lynx-mcp --help
+
+  debug-sid:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: probe
+        shell: bash
+        run: |
+          whoami /user
+          echo "TEMP: $TEMP"
+          cat > dbg.py <<'PY'
+import os, subprocess, tempfile
+import ctypes as ct
+from ctypes import wintypes as wt
+
+p = os.path.join(tempfile.gettempdir(), "dbg-sid.json")
+open(p, "w").write("x")
+print("TEMP env:", os.environ.get("TEMP"), "| gettempdir:", tempfile.gettempdir())
+advapi = ct.WinDLL("advapi32", use_last_error=True)
+kernel = ct.WinDLL("kernel32", use_last_error=True)
+
+def sid_str(sid):
+    out = wt.LPWSTR()
+    advapi.ConvertSidToStringSidW(sid, ct.byref(out))
+    return out.value
+
+owner, desc = ct.c_void_p(), ct.c_void_p()
+r = advapi.GetNamedSecurityInfoW(p, 1, 0x1, ct.byref(owner), None, None, None, ct.byref(desc))
+print("file owner sid:", sid_str(owner), "rc", r)
+tok = wt.HANDLE()
+advapi.OpenProcessToken(kernel.GetCurrentProcess(), 8, ct.byref(tok))
+need = wt.DWORD()
+advapi.GetTokenInformation(tok, 1, None, 0, ct.byref(need))
+buf = ct.create_string_buffer(need.value)
+advapi.GetTokenInformation(tok, 1, buf, need, ct.byref(need))
+cur = ct.cast(buf, ct.POINTER(ct.c_void_p))[0]
+print("token user sid:", sid_str(cur))
+print("equal:", advapi.EqualSid(owner, cur))
+print(subprocess.run(["icacls", p], capture_output=True, text=True).stdout)
+PY
+          uv run --no-project python dbg.py
+          uv run --no-project --with pytest pip list 2>/dev/null | head -1 || true
